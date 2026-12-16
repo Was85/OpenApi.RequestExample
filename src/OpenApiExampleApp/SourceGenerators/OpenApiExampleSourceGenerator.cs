@@ -31,6 +31,11 @@ namespace OpenApiExampleApp.SourceGenerators
             "Property '{0}' of type '{1}' cannot supply IOpenApiExample or IDictionary<string, IOpenApiExample>",
             "OpenApiExample", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor s_inaccessibleGetter = new(
+            "GEN005", "Unreadable example provider",
+            "Cannot read '{0}' from the generated transformer. Use an accessible static getter.",
+            "OpenApiExample", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
             var targets = context.SyntaxProvider.ForAttributeWithMetadataName(
@@ -87,10 +92,18 @@ namespace OpenApiExampleApp.SourceGenerators
                     // Private nested and file-local providers can be named inside the controller only.
                     // The runtime attribute still carries their actual Type.
                     var compilation = target.SemanticModel.Compilation;
-                    if (member.GetMethod is not { } getter ||
+                    if (member.GetMethod is not { } getter) continue;
+                    if (getter.IsAbstract || getter.IsVirtual ||
                         !compilation.IsSymbolAccessibleWithin(provider, compilation.Assembly) ||
-                        !compilation.IsSymbolAccessibleWithin(getter, compilation.Assembly) ||
-                        IsFileLocal(provider)) continue;
+                        !compilation.IsSymbolAccessibleWithin(getter, compilation.Assembly) || IsFileLocal(provider))
+                    {
+                        var sameAssembly = SymbolEqualityComparer.Default.Equals(getter.ContainingAssembly, compilation.Assembly);
+                        var readable = getter.DeclaredAccessibility == Accessibility.Public ||
+                            (sameAssembly && getter.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedOrInternal);
+                        if (!readable || getter.IsAbstract)
+                            context.ReportDiagnostic(Diagnostic.Create(s_inaccessibleGetter, location, member));
+                        continue;
+                    }
 
                     var type = provider.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                     if (!providers.Add(type + "." + property)) continue;
@@ -106,7 +119,29 @@ namespace OpenApiExampleApp.SourceGenerators
                 {
                     // Multiple registrations may visit the same operation. Keep no document alive.
                     private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<
-                        global::Microsoft.OpenApi.OpenApiOperation, global::Microsoft.OpenApi.OpenApiMediaType> s_merged = new();
+                        global::Microsoft.OpenApi.OpenApiOperation, MergeState> s_merged = new();
+
+                    private sealed class MergeState
+                    {
+                        private readonly global::Microsoft.OpenApi.OpenApiMediaType _media;
+                        private readonly global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample> _entries;
+
+                        public MergeState(global::Microsoft.OpenApi.OpenApiMediaType media,
+                            global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> entries)
+                        {
+                            _media = media;
+                            _entries = new(entries, global::System.StringComparer.Ordinal);
+                        }
+
+                        public bool Matches(global::Microsoft.OpenApi.OpenApiMediaType media)
+                        {
+                            if (!object.ReferenceEquals(_media, media) || media.Example is not null ||
+                                media.Examples is not { } current || current.Count != _entries.Count) return false;
+                            foreach (var pair in current)
+                                if (!_entries.TryGetValue(pair.Key, out var value) || !object.ReferenceEquals(value, pair.Value)) return false;
+                            return true;
+                        }
+                    }
 
                     public global::System.Threading.Tasks.Task TransformAsync(
                         global::Microsoft.OpenApi.OpenApiDocument document,
@@ -126,6 +161,8 @@ namespace OpenApiExampleApp.SourceGenerators
                         }
 
                         // Paths can be normalized or rewritten. Match the document's own operations by MVC identity.
+                        var processed = new global::System.Collections.Generic.HashSet<global::Microsoft.OpenApi.OpenApiOperation>(
+                            global::System.Collections.Generic.ReferenceEqualityComparer.Instance);
                         foreach (var item in document.Paths.Values)
                         {
                             if (ResolvePath(item, document)?.Operations is not { } operations) continue;
@@ -145,9 +182,9 @@ namespace OpenApiExampleApp.SourceGenerators
                                     jsonKey = key;
                                     if (key == "application/json") break;
                                 }
-                                if (jsonKey is null) continue;
+                                if (jsonKey is null || !processed.Add(operation)) continue;
                                 var mediaType = content[jsonKey];
-                                if (s_merged.TryGetValue(operation, out var previous) && object.ReferenceEquals(previous, mediaType)) continue;
+                                if (s_merged.TryGetValue(operation, out var previous) && previous.Matches(mediaType)) continue;
                                 var examples = GetMergedExamples(method, mediaType);
                                 if (examples is null) continue;
 
@@ -168,7 +205,7 @@ namespace OpenApiExampleApp.SourceGenerators
                                     Extensions = body.Extensions,
                                     Content = localContent
                                 };
-                                s_merged.AddOrUpdate(operation, merged);
+                                s_merged.AddOrUpdate(operation, new MergeState(merged, examples));
                             }
                         }
                         return global::System.Threading.Tasks.Task.CompletedTask;

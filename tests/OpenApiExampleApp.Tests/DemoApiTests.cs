@@ -168,7 +168,7 @@ public sealed class DemoApiTests : IAsyncLifetime
             });
             options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
         });
-        foreach (var registration in new[] { "aliases", "repeated" })
+        foreach (var registration in new[] { "aliases", "repeated", "clear", "replace", "edit" })
         builder.Services.AddOpenApi(registration, options =>
         {
             options.AddDocumentTransformer((document, _, _) =>
@@ -188,7 +188,22 @@ public sealed class DemoApiTests : IAsyncLifetime
                 return Task.CompletedTask;
             });
             options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
-            if (registration == "repeated")
+            if (registration is "clear" or "replace" or "edit")
+            {
+                options.AddDocumentTransformer((document, _, _) =>
+                {
+                    var media = document.Paths["/examples/dictionary-overwrite"].Operations?[HttpMethod.Post]
+                        .RequestBody?.Content?["application/json"];
+                    Assert.NotNull(media);
+                    Assert.NotNull(media.Examples);
+                    Assert.True(media.Examples.ContainsKey("SunnyExample"));
+                    if (registration == "clear") media.Examples.Clear();
+                    else if (registration == "replace") media.Examples = new Dictionary<string, IOpenApiExample>();
+                    else media.Examples["SunnyExample"] = new OpenApiExample { Summary = "Replaced" };
+                    return Task.CompletedTask;
+                });
+            }
+            if (registration != "aliases")
                 options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
         });
         builder.Services.AddOpenApi("turkish", options =>
@@ -437,6 +452,19 @@ public sealed class DemoApiTests : IAsyncLifetime
         Assert.Equal("Original", examples.GetProperty("Existing1").GetProperty("summary").GetString());
         Assert.False(examples.TryGetProperty("Existing", out _));
         Assert.True(examples.TryGetProperty("Default", out _));
+    }
+
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("replace")]
+    [InlineData("edit")]
+    public async Task OpenApi_InterveningChange_ReappliesProviders(string registration)
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>($"/openapi/{registration}.json");
+        var examples = document.GetProperty("paths").GetProperty("/examples/dictionary-overwrite").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
+        Assert.Equal("Sunny", examples.GetProperty("SunnyExample").GetProperty("value").GetProperty("Summary").GetString());
+        Assert.True(examples.TryGetProperty("RainyExample", out _));
     }
 
     [Theory]

@@ -7,6 +7,29 @@ namespace OpenApiExampleApp.Tests;
 public class OpenApiExampleSourceGeneratorTests
 {
     [Fact]
+    public void Generator_PrivateGetter_ReportsErrorAtAttribute()
+    {
+        const string source = """
+            using Microsoft.AspNetCore.Mvc;
+            using Microsoft.OpenApi;
+            using OpenApiExampleApp.Attributes;
+            public class SampleController : ControllerBase
+            {
+                private static IOpenApiExample Example => new OpenApiExample();
+                [HttpPost, RequestExample(typeof(SampleController))]
+                public IActionResult Post() => Ok();
+            }
+            """;
+        var (compilation, driver) = CreateCompilationAndDriver(source);
+        var result = driver.GetRunResult();
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal("GEN005", diagnostic.Id);
+        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
+        Assert.Equal("RequestExample(typeof(SampleController))", source.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length));
+        AssertCompiles(compilation, result);
+    }
+
+    [Fact]
     public void Generator_ReferencedTransformer_CompilesWithTypeConflictsAsErrors()
     {
         var compilation = CreateCompilation("public class Consumer { }")

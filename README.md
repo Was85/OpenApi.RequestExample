@@ -100,6 +100,8 @@ If a custom comparer treats all candidate names as equal, the transformer switch
 
 Passing `null` as the provider type produces compiler error `GEN002`. Supply a type such as `typeof(ForecastExamples)`.
 
+Use an accessible static getter. A private getter produces compiler error `GEN005`. A public getter on a private nested provider is supported through runtime lookup.
+
 Return an `IOpenApiExample` or an `IDictionary<string, IOpenApiExample>` from the static property. Incompatible types such as `string` produce compiler error `GEN004`. The transformer skips null dictionary entries even when overwriting is enabled. Empty dictionaries, null values and unsupported runtime values leave the media type unchanged.
 
 The transformer matches each OpenAPI operation to its MVC API Explorer action ID and HTTP method. This includes constrained parameters, absolute routes and multiple methods declared with `[AcceptVerbs("POST", "PUT")]`. Examples apply to JSON request bodies on GET, POST, PUT, PATCH and DELETE operations. The generator skips actions limited to HEAD and OPTIONS. Actions without a recognized HTTP verb produce warning `GEN003`.
