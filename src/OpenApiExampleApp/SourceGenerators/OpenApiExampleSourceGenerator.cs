@@ -185,6 +185,16 @@ namespace OpenApiExampleApp.SourceGenerators
                         // MVC endpoint metadata also contains controller attributes. Only actions register providers.
                         global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>? examples = null;
                         var changed = false;
+                        void Merge(string name, global::Microsoft.OpenApi.IOpenApiExample value, bool overwrite)
+                        {
+                            examples ??= CopyMap(mediaType.Examples);
+                            // Reinsert to use the provider's spelling even for case-insensitive maps.
+                            if (overwrite) examples.Remove(name);
+                            else if (examples.ContainsKey(name)) return;
+                            examples.Add(name, value);
+                            changed = true;
+                        }
+
                         foreach (global::OpenApiExampleApp.Attributes.RequestExampleAttribute attribute in method.GetCustomAttributes(
                             typeof(global::OpenApiExampleApp.Attributes.RequestExampleAttribute), inherit: false))
                         {
@@ -196,22 +206,12 @@ namespace OpenApiExampleApp.SourceGenerators
                                 foreach (var pair in named)
                                 {
                                     if (pair.Value is null) continue;
-                                    examples ??= CopyMap(mediaType.Examples);
-                                    if (attribute.OverwriteExisting || !examples.ContainsKey(pair.Key))
-                                    {
-                                        examples[pair.Key] = pair.Value;
-                                        changed = true;
-                                    }
+                                    Merge(pair.Key, pair.Value, attribute.OverwriteExisting);
                                 }
                             }
                             else if (provider is global::Microsoft.OpenApi.IOpenApiExample single)
                             {
-                                examples ??= CopyMap(mediaType.Examples);
-                                if (attribute.OverwriteExisting || !examples.ContainsKey(attribute.Name))
-                                {
-                                    examples[attribute.Name] = single;
-                                    changed = true;
-                                }
+                                Merge(attribute.Name, single, attribute.OverwriteExisting);
                             }
                         }
 

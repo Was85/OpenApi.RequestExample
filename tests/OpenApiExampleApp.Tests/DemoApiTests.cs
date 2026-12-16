@@ -137,6 +137,15 @@ public sealed class DemoApiTests : IAsyncLifetime
                         Assert.NotNull(media);
                         media.Examples = examples;
                     }
+                    foreach (var path in new[] { "/examples/dictionary-keep", "/examples/dictionary-overwrite" })
+                    {
+                        var media = document.Paths[path].Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"];
+                        Assert.NotNull(media);
+                        media.Examples = new Dictionary<string, IOpenApiExample>(comparer)
+                        {
+                            ["sunnyexample"] = seed["default"]
+                        };
+                    }
                     return Task.CompletedTask;
                 });
                 options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
@@ -410,8 +419,26 @@ public sealed class DemoApiTests : IAsyncLifetime
             var examples = document.GetProperty("paths").GetProperty(path).GetProperty("post")
                 .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
             var entry = Assert.Single(examples.EnumerateObject());
-            Assert.Equal("default", entry.Name, ignoreCase: true);
+            Assert.Equal(expected == "Original" ? "default" : "Default", entry.Name);
             Assert.Equal(expected, entry.Value.GetProperty("value").GetProperty("Summary").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task OpenApi_DictionaryOverwrite_UsesProviderKeySpelling()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/dictionary.json");
+        foreach (var (path, key, expected) in new[]
+        {
+            ("/examples/dictionary-keep", "sunnyexample", "Original"),
+            ("/examples/dictionary-overwrite", "SunnyExample", "Sunny")
+        })
+        {
+            var examples = document.GetProperty("paths").GetProperty(path).GetProperty("post")
+                .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
+            Assert.Equal(2, examples.EnumerateObject().Count());
+            Assert.True(examples.TryGetProperty("RainyExample", out _));
+            Assert.Equal(expected, examples.GetProperty(key).GetProperty("value").GetProperty("Summary").GetString());
         }
     }
 
