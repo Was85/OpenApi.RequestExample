@@ -19,6 +19,10 @@ public sealed class DemoApiTests : IAsyncLifetime
 {
     private readonly WebApplication _app;
     private readonly HttpClient _client = new();
+    private readonly Dictionary<string, IOpenApiExample> _shared = new()
+    {
+        ["Default"] = new OpenApiExample { Summary = "Shared" }
+    };
 
     public DemoApiTests()
     {
@@ -83,6 +87,22 @@ public sealed class DemoApiTests : IAsyncLifetime
                 options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
             });
         }
+        foreach (var name in new[] { "first", "second", "readonly" })
+        {
+            builder.Services.AddOpenApi(name, options =>
+            {
+                options.AddDocumentTransformer((document, _, _) =>
+                {
+                    var media = document.Paths["/examples/action"].Operations?[HttpMethod.Post]
+                        .RequestBody?.Content?["application/json"];
+                    Assert.NotNull(media);
+                    media.Examples = name == "readonly" ? _shared.AsReadOnly() : _shared;
+                    media.Example = new JsonObject { ["document"] = name };
+                    return Task.CompletedTask;
+                });
+                options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+            });
+        }
         _app = builder.Build();
         _app.MapControllers();
         _app.MapOpenApi();
@@ -98,6 +118,23 @@ public sealed class DemoApiTests : IAsyncLifetime
     {
         _client.Dispose();
         await _app.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData("first", "second")]
+    [InlineData("readonly", "readonly")]
+    public async Task OpenApi_SharedExamples_PreservesOnlyCurrentDocument(string first, string second)
+    {
+        foreach (var name in new[] { first, second })
+        {
+            var document = await _client.GetFromJsonAsync<JsonElement>($"/openapi/{name}.json");
+            var examples = document.GetProperty("paths").GetProperty("/examples/action").GetProperty("post")
+                .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
+            Assert.Equal("Shared", examples.GetProperty("Default").GetProperty("summary").GetString());
+            Assert.Equal(name, examples.GetProperty("Existing").GetProperty("value").GetProperty("document").GetString());
+            Assert.False(examples.TryGetProperty("Existing2", out _));
+        }
+        Assert.Equal("Default", Assert.Single(_shared).Key);
     }
 
     private sealed class LeadingSlashProvider : IApiDescriptionProvider

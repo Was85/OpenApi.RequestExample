@@ -24,8 +24,33 @@ public sealed class GeneratedControllerTests
             using Microsoft.AspNetCore.Mvc;
             using Microsoft.OpenApi;
             using OpenApiExampleApp.Attributes;
+            using System.Collections.Generic;
+            using Entry = System.Collections.Generic.KeyValuePair<string, Microsoft.OpenApi.IOpenApiExample>;
+            public readonly struct ExampleMap(IDictionary<string, IOpenApiExample> entries) : IDictionary<string, IOpenApiExample>
+            {
+                public IOpenApiExample this[string key] { get => entries[key]; set => entries[key] = value; }
+                public ICollection<string> Keys => entries.Keys;
+                public ICollection<IOpenApiExample> Values => entries.Values;
+                public int Count => entries.Count;
+                public bool IsReadOnly => entries.IsReadOnly;
+                public void Add(string key, IOpenApiExample value) => entries.Add(key, value);
+                public void Add(Entry item) => entries.Add(item);
+                public void Clear() => entries.Clear();
+                public bool Contains(Entry item) => entries.Contains(item);
+                public bool ContainsKey(string key) => entries.ContainsKey(key);
+                public void CopyTo(Entry[] array, int index) => entries.CopyTo(array, index);
+                public bool Remove(string key) => entries.Remove(key);
+                public bool Remove(Entry item) => entries.Remove(item);
+                public bool TryGetValue(string key, out IOpenApiExample value) => entries.TryGetValue(key, out value);
+                public IEnumerator<Entry> GetEnumerator() => entries.GetEnumerator();
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
             public {{kind}} Providers
             {
+                public static ExampleMap? Named => new ExampleMap(new Dictionary<string, IOpenApiExample>
+                {
+                    ["nullable"] = new OpenApiExample { Summary = "Boxed" }
+                });
                 public static IOpenApiExample Shared => new OpenApiExample { Summary = "Shared" };
                 public static IOpenApiExample Exclusive => new OpenApiExample { Summary = "Exclusive" };
                 private static IOpenApiExample _example = new OpenApiExample { Summary = "By reference" };
@@ -41,6 +66,7 @@ public sealed class GeneratedControllerTests
                 [HttpPost("/local"), RequestExample(typeof(Providers), "Shared")]
                 [RequestExample(typeof(Providers), "ReadOnly", "readonly")]
                 [RequestExample(typeof(Providers), "Writable", "writable")]
+                [RequestExample(typeof(Providers), "Named")]
                 public IActionResult Save([FromBody] string value) => Ok();
             }
             """;
@@ -78,6 +104,7 @@ public sealed class GeneratedControllerTests
         Assert.Equal("By reference", examples.GetProperty("readonly").GetProperty("summary").GetString());
         Assert.Equal("By reference", examples.GetProperty("writable").GetProperty("summary").GetString());
         Assert.False(examples.TryGetProperty("unsupported", out _));
+        Assert.Equal("Boxed", examples.GetProperty("nullable").GetProperty("summary").GetString());
     }
 
     private sealed class ControllerGenerator : IIncrementalGenerator
@@ -96,6 +123,7 @@ public sealed class GeneratedControllerTests
                         [RequestExample(typeof(Providers), "ReadOnly", "readonly")]
                         [RequestExample(typeof(Providers), "Writable", "writable")]
                         [RequestExample(typeof(Providers), "Unsupported", "unsupported")]
+                        [RequestExample(typeof(Providers), "Named")]
                         public IActionResult Post([FromBody] string value) => Ok();
                     }
                     """));

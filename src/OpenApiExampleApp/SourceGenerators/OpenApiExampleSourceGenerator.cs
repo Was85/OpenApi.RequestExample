@@ -147,21 +147,23 @@ namespace OpenApiExampleApp.SourceGenerators
                                 foreach (var pair in named)
                                 {
                                     if (pair.Value is null) continue;
-                                    examples ??= mediaType.Examples ??= new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>();
+                                    examples ??= CopyExamples(mediaType);
                                     if (attribute.OverwriteExisting || !examples.ContainsKey(pair.Key))
                                         examples[pair.Key] = pair.Value;
                                 }
                             }
                             else if (provider is global::Microsoft.OpenApi.IOpenApiExample single)
                             {
-                                examples ??= mediaType.Examples ??= new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>();
+                                examples ??= CopyExamples(mediaType);
                                 if (attribute.OverwriteExisting || !examples.ContainsKey(attribute.Name))
                                     examples[attribute.Name] = single;
                             }
                         }
 
                         // Reserve a unique key only after every provider has claimed its names.
-                        if (examples is not null && mediaType.Example is { } existing)
+                        if (examples is null) return;
+                        mediaType.Examples = examples;
+                        if (mediaType.Example is { } existing)
                         {
                             var key = "Existing";
                             for (var suffix = 2; examples.ContainsKey(key); suffix++)
@@ -169,6 +171,16 @@ namespace OpenApiExampleApp.SourceGenerators
                             examples.Add(key, new global::Microsoft.OpenApi.OpenApiExample { Value = existing });
                             mediaType.Example = null;
                         }
+                    }
+
+                    // Earlier transformers may share a dictionary across operations or supply a read-only view.
+                    private static global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> CopyExamples(
+                        global::Microsoft.OpenApi.OpenApiMediaType mediaType)
+                    {
+                        if (mediaType.Examples is not { } source)
+                            return new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>();
+                        var dictionary = source as global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>;
+                        return new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>(source, dictionary?.Comparer);
                     }
 
                     private static bool SupportsVerb(global::System.Reflection.MethodInfo method, string verb)
@@ -215,8 +227,9 @@ namespace OpenApiExampleApp.SourceGenerators
                         var byReference = getter.ReturnType.IsByRef;
                         var result = byReference ? getter.ReturnType.GetElementType() : getter.ReturnType;
                         if (result is null || result.IsByRefLike || result.IsPointer || result.IsFunctionPointer) return null;
-                        if (result.IsSealed && !typeof(global::Microsoft.OpenApi.IOpenApiExample).IsAssignableFrom(result) &&
-                            !typeof(global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>).IsAssignableFrom(result))
+                        var boxed = global::System.Nullable.GetUnderlyingType(result) ?? result;
+                        if (boxed.IsSealed && !typeof(global::Microsoft.OpenApi.IOpenApiExample).IsAssignableFrom(boxed) &&
+                            !typeof(global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>).IsAssignableFrom(boxed))
                             return null;
                         // MethodInfo.Invoke rejects even static methods declared on a ref struct.
                         // DynamicInvoke copies the referenced value before returning it as an object.
