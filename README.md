@@ -92,7 +92,9 @@ After merging all providers for an action, the generator preserves any single JS
 
 Passing `null` as the provider type produces compiler error `GEN002`. Supply a type such as `typeof(ForecastExamples)`.
 
-The transformer uses MVC API Explorer to match each action to its OpenAPI path and HTTP method. This includes constrained parameters, absolute routes and multiple methods declared with `[AcceptVerbs("POST", "PUT")]`. Each matching operation with a JSON request body receives the examples. Actions without a recognized HTTP verb produce warning `GEN003`.
+Return an `IOpenApiExample` or an `IDictionary<string, IOpenApiExample>` from the static property. Incompatible types such as `string` produce compiler error `GEN004`. Empty dictionaries, null values and unsupported runtime values leave the media type unchanged.
+
+The transformer uses MVC API Explorer to match each action to its OpenAPI path and HTTP method. This includes constrained parameters, absolute routes and multiple methods declared with `[AcceptVerbs("POST", "PUT")]`. Examples apply to JSON request bodies on GET, POST, PUT, PATCH and DELETE operations. Actions without a recognized HTTP verb produce warning `GEN003`.
 
 ## License
 

@@ -6,6 +6,34 @@ namespace OpenApiExampleApp.Tests;
 
 public class OpenApiExampleSourceGeneratorTests
 {
+    [Theory]
+    [InlineData("string", "\"invalid\"")]
+    [InlineData("int", "42")]
+    public void Generator_IncompatibleProvider_ReportsErrorAtAttribute(string type, string value)
+    {
+        var source = $$"""
+            using Microsoft.AspNetCore.Mvc;
+            using OpenApiExampleApp.Attributes;
+            public static class Samples
+            {
+                public static {{type}} Example => {{value}};
+            }
+            public class SampleController : ControllerBase
+            {
+                [HttpPost, RequestExample(typeof(Samples))]
+                public IActionResult Save() => Ok();
+            }
+            """;
+
+        var (compilation, driver) = CreateCompilationAndDriver(source);
+        var result = driver.GetRunResult();
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal("GEN004", diagnostic.Id);
+        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
+        Assert.Equal("RequestExample(typeof(Samples))", diagnostic.Location.SourceTree?.GetText().ToString(diagnostic.Location.SourceSpan));
+        AssertCompiles(compilation, result);
+    }
+
     [Fact]
     public void Generator_OpenApiExampleNamespace_CompilesTransformer()
     {
@@ -57,7 +85,7 @@ public class OpenApiExampleSourceGeneratorTests
                 [AcceptVerbs({{arguments}}), Sample(typeof(Samples))]
                 public IActionResult Save() => Ok();
 
-                [AcceptVerbs("CUSTOM"), Sample(typeof(Samples))]
+                [AcceptVerbs("TRACE"), Sample(typeof(Samples))]
                 public IActionResult Unsupported() => Ok();
 
                 [HttpPut("replace"), Sample(typeof(Samples))]

@@ -3,10 +3,14 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DemoApi.Controllers;
+using DemoApi.Dtos;
+using DemoApi.RequestExamples;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
+using OpenApiExampleApp.Attributes;
 
 namespace OpenApiExampleApp.Tests;
 
@@ -19,7 +23,8 @@ public sealed class DemoApiTests : IAsyncLifetime
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services.AddControllers().AddApplicationPart(typeof(BasicController).Assembly);
+        builder.Services.AddControllers().AddApplicationPart(typeof(BasicController).Assembly)
+            .AddApplicationPart(typeof(VerbController).Assembly);
         builder.Services.AddOpenApi(options =>
         {
             options.AddDocumentTransformer((document, _, _) =>
@@ -36,12 +41,23 @@ public sealed class DemoApiTests : IAsyncLifetime
                 {
                     ["Existing"] = new OpenApiExample { Value = new JsonObject { ["summary"] = "Reserved" } }
                 };
-                foreach (var path in new[] { "/examples/keep", "/examples/overwrite" })
+                foreach (var path in new[] { "/examples/keep", "/examples/overwrite", "/examples/empty", "/examples/unsupported-value" })
                 {
                     var target = document.Paths[path].Operations?[HttpMethod.Post]
                         .RequestBody?.Content?["application/json"];
                     Assert.NotNull(target);
                     target.Example = new JsonObject { ["summary"] = "Original" };
+                }
+                foreach (var path in new[] { "null-keep", "null-overwrite", "dictionary-keep", "dictionary-overwrite" })
+                {
+                    var target = document.Paths["/examples/" + path].Operations?[HttpMethod.Post]
+                        .RequestBody?.Content?["application/json"];
+                    Assert.NotNull(target);
+                    var key = path.StartsWith("dictionary", StringComparison.Ordinal) ? "SunnyExample" : "Default";
+                    target.Examples = new Dictionary<string, IOpenApiExample>
+                    {
+                        [key] = new OpenApiExample { Value = new JsonObject { ["Summary"] = "Original" } }
+                    };
                 }
                 return Task.CompletedTask;
             });
@@ -72,13 +88,40 @@ public sealed class DemoApiTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("/examples/null-keep")]
-    [InlineData("/examples/null-overwrite")]
-    public async Task OpenApi_NullName_UsesDefaultKey(string path)
+    [InlineData("/examples/null-keep", "Default", "Original")]
+    [InlineData("/examples/null-overwrite", "Default", "Cloudy")]
+    [InlineData("/examples/dictionary-keep", "SunnyExample", "Original")]
+    [InlineData("/examples/dictionary-overwrite", "SunnyExample", "Sunny")]
+    public async Task OpenApi_NamedKeyCollision_RespectsOverwrite(string path, string key, string expected)
     {
         var media = await GetPostMediaAsync(path);
-        var example = media.GetProperty("examples").GetProperty("Default").GetProperty("value");
-        Assert.Equal("Cloudy", example.GetProperty("Summary").GetString());
+        var examples = media.GetProperty("examples");
+        Assert.Equal(expected, examples.GetProperty(key).GetProperty("value").GetProperty("Summary").GetString());
+        if (key == "SunnyExample")
+            Assert.True(examples.TryGetProperty("RainyExample", out _));
+        else
+            Assert.Single(examples.EnumerateObject());
+    }
+
+    [Theory]
+    [InlineData("/examples/empty")]
+    [InlineData("/examples/unsupported-value")]
+    public async Task OpenApi_NoUsableExamples_LeavesSingularExampleUnchanged(string path)
+    {
+        var media = await GetPostMediaAsync(path);
+        Assert.Equal("Original", media.GetProperty("example").GetProperty("summary").GetString());
+        Assert.False(media.TryGetProperty("examples", out _));
+    }
+
+    [Fact]
+    public async Task OpenApi_SharedProvider_SkipsUnsupportedVerb()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        var path = document.GetProperty("paths").GetProperty("/verbs");
+        var post = path.GetProperty("post").GetProperty("requestBody").GetProperty("content").GetProperty("application/json");
+        var trace = path.GetProperty("trace").GetProperty("requestBody").GetProperty("content").GetProperty("application/json");
+        Assert.True(post.GetProperty("examples").TryGetProperty("Default", out _));
+        Assert.False(trace.TryGetProperty("examples", out _));
     }
 
     [Theory]
@@ -186,4 +229,15 @@ public sealed class DemoApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("summary", await response.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
     }
+}
+
+[ApiController]
+[Route("verbs")]
+public sealed class VerbController : ControllerBase
+{
+    [HttpPost, RequestExample(typeof(NamedExamples))]
+    public IActionResult Post(NamedExampleDto input) => Ok(input);
+
+    [AcceptVerbs("TRACE"), RequestExample(typeof(NamedExamples))]
+    public IActionResult Trace([FromBody] NamedExampleDto input) => Ok(input);
 }

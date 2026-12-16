@@ -22,6 +22,27 @@ public sealed class ExampleScopeController : ControllerBase
 [Route("examples")]
 public sealed class ExampleMergeController : ControllerBase
 {
+    [HttpPost("dictionary-keep")]
+    [RequestExample(typeof(BasicExamples))]
+    public IActionResult KeepDictionary(NamedExampleDto input) => Ok(input);
+
+    [HttpPost("dictionary-overwrite")]
+    [RequestExample(typeof(BasicExamples), overwriteExisting: true)]
+    public IActionResult OverwriteDictionary(NamedExampleDto input) => Ok(input);
+
+    [HttpPost("empty")]
+    [RequestExample(typeof(ExampleMergeController), nameof(EmptyExamples))]
+    public IActionResult EmptyProvider(NamedExampleDto input) => Ok(input);
+
+    public static IDictionary<string, Microsoft.OpenApi.IOpenApiExample> EmptyExamples =>
+        new Dictionary<string, Microsoft.OpenApi.IOpenApiExample>();
+
+    [HttpPost("unsupported-value")]
+    [RequestExample(typeof(ExampleMergeController), nameof(UnsupportedValue))]
+    public IActionResult UnsupportedProviderValue(NamedExampleDto input) => Ok(input);
+
+    public static object UnsupportedValue => "not an OpenAPI example";
+
     [HttpPost("null-keep")]
     [RequestExample(typeof(NamedExamples), name: null)]
     public IActionResult NullName(NamedExampleDto input) => Ok(input);

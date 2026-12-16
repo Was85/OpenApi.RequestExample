@@ -26,6 +26,11 @@ namespace OpenApiExampleApp.SourceGenerators
             "Cannot generate a request example for '{0}'. Specify a supported HTTP verb on the action.",
             "OpenApiExample", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor s_invalidExampleType = new(
+            "GEN004", "Incompatible example provider type",
+            "Property '{0}' of type '{1}' cannot supply IOpenApiExample or IDictionary<string, IOpenApiExample>",
+            "OpenApiExample", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
             var targets = context.SyntaxProvider.ForAttributeWithMetadataName(
@@ -66,9 +71,18 @@ namespace OpenApiExampleApp.SourceGenerators
                     var arguments = attribute.ConstructorArguments;
                     if (arguments.Length == 0 || arguments[0].Value is not INamedTypeSymbol provider) continue;
                     var property = arguments.Length > 1 ? arguments[1].Value as string : "Example";
-                    if (property == null || !provider.GetMembers(property).OfType<IPropertySymbol>().Any(p => p.IsStatic))
+                    var member = property == null ? null : provider.GetMembers(property).OfType<IPropertySymbol>()
+                        .FirstOrDefault(p => p.IsStatic && p.GetMethod != null);
+                    if (member == null || property == null)
                     {
                         context.ReportDiagnostic(Diagnostic.Create(s_missingProperty, method.Locations.FirstOrDefault(), property, provider));
+                        continue;
+                    }
+
+                    if (!CanSupplyExamples(target.SemanticModel.Compilation, member.Type))
+                    {
+                        var location = attribute.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation();
+                        context.ReportDiagnostic(Diagnostic.Create(s_invalidExampleType, location, member, member.Type));
                         continue;
                     }
 
@@ -100,7 +114,7 @@ namespace OpenApiExampleApp.SourceGenerators
                         {
                             if (description.ActionDescriptor is not global::Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor action ||
                                 description.RelativePath is not string path || description.HttpMethod is not string verb ||
-                                verb is "HEAD" or "OPTIONS" ||
+                                verb.ToUpperInvariant() is not ("GET" or "POST" or "PUT" or "PATCH" or "DELETE") ||
                                 !document.Paths.TryGetValue("/" + path, out var item) ||
                                 item.Operations is not { } operations ||
                                 !operations.TryGetValue(new HttpMethod(verb), out var operation) ||
@@ -112,24 +126,28 @@ namespace OpenApiExampleApp.SourceGenerators
                             if (operation.Metadata?.TryGetValue("x-aspnetcore-id", out var id) == true && !action.Id.Equals(id))
                                 continue;
 
+                            if (!SupportsVerb(action.MethodInfo, verb)) continue;
+
                             // MVC endpoint metadata also contains controller attributes. Only actions register providers.
                             IDictionary<string, IOpenApiExample>? examples = null;
                             foreach (RequestExampleAttribute attribute in action.MethodInfo.GetCustomAttributes(
                                 typeof(RequestExampleAttribute), inherit: false))
                             {
                                 var provider = GetExamples(attribute);
-                                if (provider is null) continue;
-                                examples ??= mediaType.Examples ??= new Dictionary<string, IOpenApiExample>();
                                 if (provider is IDictionary<string, IOpenApiExample> named)
                                 {
                                     foreach (var pair in named)
+                                    {
+                                        examples ??= mediaType.Examples ??= new Dictionary<string, IOpenApiExample>();
                                         if (attribute.OverwriteExisting || !examples.ContainsKey(pair.Key))
                                             examples[pair.Key] = pair.Value;
+                                    }
                                 }
-                                else if (provider is IOpenApiExample single &&
-                                         (attribute.OverwriteExisting || !examples.ContainsKey(attribute.Name)))
+                                else if (provider is IOpenApiExample single)
                                 {
-                                    examples[attribute.Name] = single;
+                                    examples ??= mediaType.Examples ??= new Dictionary<string, IOpenApiExample>();
+                                    if (attribute.OverwriteExisting || !examples.ContainsKey(attribute.Name))
+                                        examples[attribute.Name] = single;
                                 }
                             }
 
@@ -146,6 +164,22 @@ namespace OpenApiExampleApp.SourceGenerators
                         return Task.CompletedTask;
                     }
 
+                    private static bool SupportsVerb(global::System.Reflection.MethodInfo method, string verb)
+                    {
+                        foreach (var attribute in method.GetCustomAttributes(typeof(global::Microsoft.AspNetCore.Mvc.Routing.IActionHttpMethodProvider), false))
+                        {
+                            if (attribute is not global::Microsoft.AspNetCore.Mvc.Routing.IActionHttpMethodProvider provider ||
+                                attribute.GetType().Name is not ("HttpGetAttribute" or "HttpPostAttribute" or "HttpPutAttribute"
+                                    or "HttpDeleteAttribute" or "HttpPatchAttribute" or "AcceptVerbsAttribute"))
+                                continue;
+
+                            foreach (var declared in provider.HttpMethods)
+                                if (string.Equals(declared, verb, global::System.StringComparison.OrdinalIgnoreCase))
+                                    return true;
+                        }
+                        return false;
+                    }
+
                     private static object? GetExamples(RequestExampleAttribute attribute)
                     {
                 {{resolver}}
@@ -154,6 +188,23 @@ namespace OpenApiExampleApp.SourceGenerators
                 }
                 """;
             context.AddSource("GeneratedOpenApiDocumentTransformer", SourceText.From(source, Encoding.UTF8));
+        }
+
+        private static bool CanSupplyExamples(Compilation compilation, ITypeSymbol type)
+        {
+            var example = compilation.GetTypeByMetadataName("Microsoft.OpenApi.IOpenApiExample");
+            var dictionary = compilation.GetTypeByMetadataName("System.Collections.Generic.IDictionary`2");
+            if (example == null || dictionary == null) return false;
+
+            var named = dictionary.Construct(compilation.GetSpecialType(SpecialType.System_String), example);
+            return CanMatch(example) || CanMatch(named);
+
+            // An object or interface can still hold a valid runtime value.
+            bool CanMatch(ITypeSymbol destination)
+            {
+                var conversion = compilation.ClassifyConversion(type, destination);
+                return conversion.IsIdentity || conversion.IsReference || conversion.IsBoxing || conversion.IsDynamic;
+            }
         }
 
         private static bool IsSupportedVerb(AttributeData attribute)
