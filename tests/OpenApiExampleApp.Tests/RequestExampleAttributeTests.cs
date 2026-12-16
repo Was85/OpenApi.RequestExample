@@ -47,7 +47,8 @@ public class RequestExampleAttributeTests
     public void Constructor_WithNullExampleProviderType_ShouldNotThrow()
     {
         // Act & Assert
-        var exception = Record.Exception(() => new RequestExampleAttribute(null));
+        var exception = Record.Exception(() => Activator.CreateInstance(
+            typeof(RequestExampleAttribute), null, "Example", "Default", false));
         Assert.Null(exception);
     }
 

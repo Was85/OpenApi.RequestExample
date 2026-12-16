@@ -4,5 +4,5 @@ public class WeatherForecastDto
 {
     public DateTime Date { get; set; }
     public int TemperatureC { get; set; }
-    public string Summary { get; set; } = string.Empty;
+    public required string Summary { get; set; }
 }

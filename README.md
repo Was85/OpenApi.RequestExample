@@ -86,6 +86,10 @@ Run the application in Development and open `/openapi/v1.json`. Look under the r
 | `name` | `"Default"` | Key for a single `IOpenApiExample`. Dictionaries use their own keys. |
 | `overwriteExisting` | `false` | Set to `true` to replace an existing example with the same key. |
 
+If another transformer has already set a single JSON `example`, the generator preserves it as a named entry in `examples` alongside the new values. It uses `Existing`, then `Existing2`, `Existing3` and so on to avoid overwriting a named example.
+
+Passing `null` as the provider type produces compiler error `GEN002`. Supply a type such as `typeof(ForecastExamples)`.
+
 ## License
 
 MIT

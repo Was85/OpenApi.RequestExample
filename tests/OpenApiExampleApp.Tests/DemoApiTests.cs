@@ -1,0 +1,103 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DemoApi.Controllers;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.OpenApi;
+
+namespace OpenApiExampleApp.Tests;
+
+public sealed class DemoApiTests : IAsyncLifetime
+{
+    private readonly WebApplication _app;
+    private readonly HttpClient _client = new();
+
+    public DemoApiTests()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddControllers().AddApplicationPart(typeof(BasicController).Assembly);
+        builder.Services.AddOpenApi(options =>
+        {
+            options.AddDocumentTransformer((document, _, _) =>
+            {
+                var media = document.Paths["/Basic"].Operations?[HttpMethod.Post]
+                    .RequestBody?.Content?["application/json"];
+                Assert.NotNull(media);
+                media.Example = new JsonObject { ["summary"] = "Existing forecast" };
+                var update = document.Paths["/api/advanced"].Operations?[HttpMethod.Put]
+                    .RequestBody?.Content?["application/json"];
+                Assert.NotNull(update);
+                update.Example = new JsonObject { ["summary"] = "Prior forecast" };
+                update.Examples = new Dictionary<string, IOpenApiExample>
+                {
+                    ["Existing"] = new OpenApiExample { Value = new JsonObject { ["summary"] = "Reserved" } }
+                };
+                return Task.CompletedTask;
+            });
+            options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+        });
+        _app = builder.Build();
+        _app.MapControllers();
+        _app.MapOpenApi();
+    }
+
+    public async Task InitializeAsync()
+    {
+        await _app.StartAsync();
+        _client.BaseAddress = new Uri(_app.Urls.Single());
+    }
+
+    public async Task DisposeAsync()
+    {
+        _client.Dispose();
+        await _app.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task OpenApi_ExistingExample_PreservesValueAlongsideNamedExamples()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        var media = document.GetProperty("paths").GetProperty("/Basic").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json");
+
+        Assert.False(media.TryGetProperty("example", out _));
+        var examples = media.GetProperty("examples");
+        Assert.Equal("Existing forecast", examples.GetProperty("Existing").GetProperty("value")
+            .GetProperty("summary").GetString());
+        Assert.True(examples.TryGetProperty("SunnyExample", out _));
+        Assert.True(examples.TryGetProperty("RainyExample", out _));
+    }
+
+    [Fact]
+    public async Task OpenApi_ExistingKeyTaken_PreservesBothValues()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        var media = document.GetProperty("paths").GetProperty("/api/advanced").GetProperty("put")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json");
+
+        Assert.False(media.TryGetProperty("example", out _));
+        var examples = media.GetProperty("examples");
+        Assert.Equal("Reserved", examples.GetProperty("Existing").GetProperty("value").GetProperty("summary").GetString());
+        Assert.Equal("Prior forecast", examples.GetProperty("Existing2").GetProperty("value").GetProperty("summary").GetString());
+        Assert.True(examples.TryGetProperty("Default", out _));
+    }
+
+    [Theory]
+    [InlineData("POST", "/Basic")]
+    [InlineData("PUT", "/api/advanced")]
+    [InlineData("PATCH", "/api/advanced/1")]
+    public async Task Request_MissingSummary_ReturnsBadRequest(string method, string path)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), path)
+        {
+            Content = JsonContent.Create(new { date = "2026-07-01" })
+        };
+        using var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("summary", await response.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+    }
+}

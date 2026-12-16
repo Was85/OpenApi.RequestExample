@@ -7,6 +7,28 @@ namespace OpenApiExampleApp.Tests;
 public class OpenApiExampleSourceGeneratorTests
 {
     [Fact]
+    public void Generator_NullProvider_ReportsErrorAtAttribute()
+    {
+        const string source = """
+            using Microsoft.AspNetCore.Mvc;
+            using OpenApiExampleApp.Attributes;
+            public class SampleController : ControllerBase
+            {
+                [HttpPost]
+                [RequestExample(null)]
+                public IActionResult Post() => Ok();
+            }
+            """;
+
+        var (_, driver) = CreateCompilationAndDriver(source);
+        var diagnostic = Assert.Single(driver.GetRunResult().Diagnostics);
+        Assert.Equal("GEN002", diagnostic.Id);
+        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
+        Assert.Equal("RequestExample(null)", source.Substring(diagnostic.Location.SourceSpan.Start,
+            diagnostic.Location.SourceSpan.Length));
+    }
+
+    [Fact]
     public void Generator_CanBeInstantiated()
     {
         // Arrange & Act
@@ -241,7 +263,7 @@ namespace TestNamespace
     }
 
     [Fact]
-    public void Generator_WithMissingExampleProperty_GeneratesOutput()
+    public void Generator_WithMissingExampleProperty_ReportsError()
     {
         // Arrange
         var source = @"
@@ -273,8 +295,7 @@ namespace TestNamespace
         var (compilation, driver) = CreateCompilationAndDriver(source);
         var runResult = driver.GetRunResult();
 
-        // Assert - Generator should handle this gracefully
-        Assert.NotNull(runResult);
+        Assert.Equal("GEN001", Assert.Single(runResult.Diagnostics).Id);
     }
 
     [Fact]

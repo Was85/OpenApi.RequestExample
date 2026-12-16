@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
 namespace OpenApiExampleApp.SourceGenerators
@@ -10,43 +9,50 @@ namespace OpenApiExampleApp.SourceGenerators
     [Generator]
     public class OpenApiExampleSourceGenerator : IIncrementalGenerator
     {
+        private static readonly DiagnosticDescriptor s_missingProperty = new(
+            "GEN001", "Example Not Found",
+            "The example provider '{0}' does not exist on the type '{1}'",
+            "OpenApiExample", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        private static readonly DiagnosticDescriptor s_nullProvider = new(
+            "GEN002", "Missing request example provider",
+            "RequestExample requires a non-null provider type. Use typeof(YourExampleProvider).",
+            "OpenApiExample", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
-            // Register a syntax receiver that finds attribute usages
-            var syntaxProvider = context.SyntaxProvider
-                .CreateSyntaxProvider(
-                    predicate: (s, _) => IsMethodWithRequestExampleAttribute(s),
-                    transform: (ctx, _) => GetEndpointInfo(ctx)).Where(endpoint => endpoint != null);
+            var targets = context.SyntaxProvider.ForAttributeWithMetadataName(
+                "OpenApiExampleApp.Attributes.RequestExampleAttribute",
+                static (_, _) => true,
+                static (ctx, _) => ctx);
 
-            var compilationAndEndpoints = context.CompilationProvider.Combine(syntaxProvider.Collect());
+            context.RegisterSourceOutput(targets, static (spc, target) =>
+            {
+                foreach (var attribute in target.Attributes)
+                {
+                    if (attribute.ConstructorArguments.Length > 0 && attribute.ConstructorArguments[0].IsNull)
+                    {
+                        var location = attribute.ApplicationSyntaxReference?.GetSyntax(spc.CancellationToken).GetLocation();
+                        spc.ReportDiagnostic(Diagnostic.Create(s_nullProvider, location));
+                    }
+                }
+            });
+
+            var endpoints = targets.Select(static (target, _) => GetEndpointInfo(target));
+            var compilationAndEndpoints = context.CompilationProvider.Combine(endpoints.Collect());
 
             context.RegisterSourceOutput(compilationAndEndpoints, (spc, source) => Execute(source.Left, source.Right, spc));
         }
 
-        private static bool IsMethodWithRequestExampleAttribute(SyntaxNode node)
+        private static EndpointInfo? GetEndpointInfo(GeneratorAttributeSyntaxContext context)
         {
-            bool hasRequestExampleAttribute = node is MethodDeclarationSyntax methodDeclaration &&
-                   methodDeclaration.AttributeLists
-                       .SelectMany(al => al.Attributes)
-                       .Any(attr => attr.Name.ToString().Contains("RequestExample"));
-
-            return hasRequestExampleAttribute;
-        }
-
-        private static EndpointInfo? GetEndpointInfo(GeneratorSyntaxContext context)
-        {
-            var methodDeclaration = (MethodDeclarationSyntax)context.Node;
-            var methodSymbol = context.SemanticModel.GetDeclaredSymbol(methodDeclaration) as IMethodSymbol;
-        
-            if (methodSymbol == null)
+            if (context.TargetSymbol is not IMethodSymbol methodSymbol)
             {
                 return null;
             }
 
-            var attributeData = methodSymbol.GetAttributes()
-                .FirstOrDefault(attr => attr.AttributeClass?.Name == "RequestExampleAttribute");
-
-            if (attributeData == null || attributeData.ConstructorArguments.Length == 0)
+            var attributeData = context.Attributes[0];
+            if (attributeData.ConstructorArguments.Length == 0)
             {
                 return null;
             }
@@ -132,13 +138,8 @@ namespace OpenApiExampleApp.SourceGenerators
                 
                 if (HasStaticProperty(endpoint.ExampleType, endpoint.ExampleProviderProperty, compilation) == false)
                 {
-                    ReportDiagnostic(
-                        context,
-                        endpoint.Symbol,
-                        $"The example provider '{endpoint.ExampleProviderProperty}' does not exist on the type '{endpoint.ExampleType}'.",
-                        "Example Not Found",
-                        "OpenApiExample"
-                    );
+                    context.ReportDiagnostic(Diagnostic.Create(s_missingProperty,
+                        endpoint.Symbol?.Locations.FirstOrDefault(), endpoint.ExampleProviderProperty, endpoint.ExampleType));
 
                     continue;
                 }
@@ -198,6 +199,15 @@ namespace OpenApiExampleApp.SourceGenerators
                 }
                 sb.AppendLine("                }");
 
+                // OpenAPI forbids emitting both example and examples on the same media type.
+                sb.AppendLine("                if (mediaType.Example is { } existing)");
+                sb.AppendLine("                {");
+                sb.AppendLine("                    var key = \"Existing\";");
+                sb.AppendLine("                    for (int suffix = 2; examples.ContainsKey(key); suffix++)");
+                sb.AppendLine("                        key = \"Existing\" + suffix;");
+                sb.AppendLine("                    examples.Add(key, new OpenApiExample { Value = existing });");
+                sb.AppendLine("                    mediaType.Example = null;");
+                sb.AppendLine("                }");
                 sb.AppendLine("            }");
                 sb.AppendLine("        }");
 
@@ -214,21 +224,6 @@ namespace OpenApiExampleApp.SourceGenerators
         {
             var type = compilation.GetTypeByMetadataName(typeName);
             return type?.GetMembers(propertyName).FirstOrDefault() is IPropertySymbol property && property.IsStatic;
-        }
-
-        private static void ReportDiagnostic(SourceProductionContext context, ISymbol? symbol, string message, string title, string category)
-        {
-            var diagnostic = Diagnostic.Create(
-                new DiagnosticDescriptor(
-                    id: "GEN001",
-                    title: title,
-                    messageFormat: message,
-                    category: category,
-                    DiagnosticSeverity.Error,
-                    isEnabledByDefault: true),
-                symbol?.Locations.FirstOrDefault());
-
-            context.ReportDiagnostic(diagnostic);
         }
 
         private static string RemoveControllerSuffix(string typeName)
