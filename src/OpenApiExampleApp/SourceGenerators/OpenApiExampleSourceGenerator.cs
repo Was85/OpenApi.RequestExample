@@ -38,18 +38,6 @@ namespace OpenApiExampleApp.SourceGenerators
                 static (node, _) => node is Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax,
                 static (ctx, _) => ctx);
 
-            context.RegisterSourceOutput(targets, static (spc, target) =>
-            {
-                foreach (var attribute in target.Attributes)
-                {
-                    if (attribute.ConstructorArguments.Length > 0 && attribute.ConstructorArguments[0].IsNull)
-                    {
-                        var location = attribute.ApplicationSyntaxReference?.GetSyntax(spc.CancellationToken).GetLocation();
-                        spc.ReportDiagnostic(Diagnostic.Create(s_nullProvider, location));
-                    }
-                }
-            });
-
             context.RegisterSourceOutput(targets.Collect(), GenerateTransformer);
         }
 
@@ -60,8 +48,10 @@ namespace OpenApiExampleApp.SourceGenerators
             foreach (var target in targets)
             {
                 if (target.TargetSymbol is not IMethodSymbol method) continue;
-                if (!method.GetAttributes().Any(IsSupportedVerb))
+                var verbs = method.GetAttributes().SelectMany(GetVerbs).ToArray();
+                if (!verbs.Any(verb => verb is "GET" or "POST" or "PUT" or "DELETE" or "PATCH"))
                 {
+                    if (verbs.Length > 0 && verbs.All(verb => verb is "HEAD" or "OPTIONS")) continue;
                     context.ReportDiagnostic(Diagnostic.Create(s_unsupportedVerb, method.Locations.FirstOrDefault(), method.Name));
                     continue;
                 }
@@ -69,19 +59,27 @@ namespace OpenApiExampleApp.SourceGenerators
                 foreach (var attribute in target.Attributes)
                 {
                     var arguments = attribute.ConstructorArguments;
-                    if (arguments.Length == 0 || arguments[0].Value is not INamedTypeSymbol provider) continue;
+                    if (arguments.Length == 0) continue;
+                    var location = attribute.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation();
+                    if (arguments[0].IsNull)
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(s_nullProvider, location));
+                        continue;
+                    }
+
+                    if (arguments[0].Value is not ITypeSymbol provider) continue;
                     var property = arguments.Length > 1 ? arguments[1].Value as string : "Example";
-                    var member = property == null ? null : provider.GetMembers(property).OfType<IPropertySymbol>()
+                    var member = property == null || provider is not INamedTypeSymbol { IsUnboundGenericType: false }
+                        ? null : provider.GetMembers(property).OfType<IPropertySymbol>()
                         .FirstOrDefault(p => p.IsStatic && p.GetMethod != null);
                     if (member == null || property == null)
                     {
-                        context.ReportDiagnostic(Diagnostic.Create(s_missingProperty, method.Locations.FirstOrDefault(), property, provider));
+                        context.ReportDiagnostic(Diagnostic.Create(s_missingProperty, location, property, provider));
                         continue;
                     }
 
                     if (!CanSupplyExamples(target.SemanticModel.Compilation, member.Type))
                     {
-                        var location = attribute.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation();
                         context.ReportDiagnostic(Diagnostic.Create(s_invalidExampleType, location, member, member.Type));
                         continue;
                     }
@@ -96,17 +94,12 @@ namespace OpenApiExampleApp.SourceGenerators
 
             var source = $$"""
                 #nullable enable
-                using System.Collections.Generic;
-                using System.Net.Http;
-                using System.Threading;
-                using System.Threading.Tasks;
-                using Microsoft.AspNetCore.OpenApi;
-                using Microsoft.OpenApi;
-                using OpenApiExampleApp.Attributes;
-
-                public class GeneratedOpenApiDocumentTransformer : IOpenApiDocumentTransformer
+                public class GeneratedOpenApiDocumentTransformer : global::Microsoft.AspNetCore.OpenApi.IOpenApiDocumentTransformer
                 {
-                    public Task TransformAsync(OpenApiDocument document, OpenApiDocumentTransformerContext context, CancellationToken cancellationToken)
+                    public global::System.Threading.Tasks.Task TransformAsync(
+                        global::Microsoft.OpenApi.OpenApiDocument document,
+                        global::Microsoft.AspNetCore.OpenApi.OpenApiDocumentTransformerContext context,
+                        global::System.Threading.CancellationToken cancellationToken)
                     {
                         // API Explorer resolves each MVC selector into its own path and HTTP method.
                         foreach (var group in context.DescriptionGroups)
@@ -117,7 +110,7 @@ namespace OpenApiExampleApp.SourceGenerators
                                 verb.ToUpperInvariant() is not ("GET" or "POST" or "PUT" or "PATCH" or "DELETE") ||
                                 !document.Paths.TryGetValue("/" + path, out var item) ||
                                 item.Operations is not { } operations ||
-                                !operations.TryGetValue(new HttpMethod(verb), out var operation) ||
+                                !operations.TryGetValue(new global::System.Net.Http.HttpMethod(verb), out var operation) ||
                                 operation.RequestBody?.Content is not { } content ||
                                 !content.TryGetValue("application/json", out var mediaType))
                                 continue;
@@ -129,23 +122,23 @@ namespace OpenApiExampleApp.SourceGenerators
                             if (!SupportsVerb(action.MethodInfo, verb)) continue;
 
                             // MVC endpoint metadata also contains controller attributes. Only actions register providers.
-                            IDictionary<string, IOpenApiExample>? examples = null;
-                            foreach (RequestExampleAttribute attribute in action.MethodInfo.GetCustomAttributes(
-                                typeof(RequestExampleAttribute), inherit: false))
+                            global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>? examples = null;
+                            foreach (global::OpenApiExampleApp.Attributes.RequestExampleAttribute attribute in action.MethodInfo.GetCustomAttributes(
+                                typeof(global::OpenApiExampleApp.Attributes.RequestExampleAttribute), inherit: false))
                             {
                                 var provider = GetExamples(attribute);
-                                if (provider is IDictionary<string, IOpenApiExample> named)
+                                if (provider is global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> named)
                                 {
                                     foreach (var pair in named)
                                     {
-                                        examples ??= mediaType.Examples ??= new Dictionary<string, IOpenApiExample>();
+                                        examples ??= mediaType.Examples ??= new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>();
                                         if (attribute.OverwriteExisting || !examples.ContainsKey(pair.Key))
                                             examples[pair.Key] = pair.Value;
                                     }
                                 }
-                                else if (provider is IOpenApiExample single)
+                                else if (provider is global::Microsoft.OpenApi.IOpenApiExample single)
                                 {
-                                    examples ??= mediaType.Examples ??= new Dictionary<string, IOpenApiExample>();
+                                    examples ??= mediaType.Examples ??= new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>();
                                     if (attribute.OverwriteExisting || !examples.ContainsKey(attribute.Name))
                                         examples[attribute.Name] = single;
                                 }
@@ -161,18 +154,26 @@ namespace OpenApiExampleApp.SourceGenerators
                                 mediaType.Example = null;
                             }
                         }
-                        return Task.CompletedTask;
+                        return global::System.Threading.Tasks.Task.CompletedTask;
                     }
 
                     private static bool SupportsVerb(global::System.Reflection.MethodInfo method, string verb)
                     {
-                        foreach (var attribute in method.GetCustomAttributes(typeof(global::Microsoft.AspNetCore.Mvc.Routing.IActionHttpMethodProvider), false))
+                        var attributeType = verb.ToUpperInvariant() switch
                         {
-                            if (attribute is not global::Microsoft.AspNetCore.Mvc.Routing.IActionHttpMethodProvider provider ||
-                                attribute.GetType().Name is not ("HttpGetAttribute" or "HttpPostAttribute" or "HttpPutAttribute"
-                                    or "HttpDeleteAttribute" or "HttpPatchAttribute" or "AcceptVerbsAttribute"))
-                                continue;
+                            "GET" => typeof(global::Microsoft.AspNetCore.Mvc.HttpGetAttribute),
+                            "POST" => typeof(global::Microsoft.AspNetCore.Mvc.HttpPostAttribute),
+                            "PUT" => typeof(global::Microsoft.AspNetCore.Mvc.HttpPutAttribute),
+                            "DELETE" => typeof(global::Microsoft.AspNetCore.Mvc.HttpDeleteAttribute),
+                            "PATCH" => typeof(global::Microsoft.AspNetCore.Mvc.HttpPatchAttribute),
+                            _ => null
+                        };
+                        if (attributeType is null) return false;
+                        if (method.IsDefined(attributeType, inherit: false)) return true;
 
+                        foreach (global::Microsoft.AspNetCore.Mvc.AcceptVerbsAttribute provider in method.GetCustomAttributes(
+                            typeof(global::Microsoft.AspNetCore.Mvc.AcceptVerbsAttribute), inherit: false))
+                        {
                             foreach (var declared in provider.HttpMethods)
                                 if (string.Equals(declared, verb, global::System.StringComparison.OrdinalIgnoreCase))
                                     return true;
@@ -180,7 +181,7 @@ namespace OpenApiExampleApp.SourceGenerators
                         return false;
                     }
 
-                    private static object? GetExamples(RequestExampleAttribute attribute)
+                    private static object? GetExamples(global::OpenApiExampleApp.Attributes.RequestExampleAttribute attribute)
                     {
                 {{resolver}}
                         return null;
@@ -207,22 +208,31 @@ namespace OpenApiExampleApp.SourceGenerators
             }
         }
 
-        private static bool IsSupportedVerb(AttributeData attribute)
+        private static IEnumerable<string> GetVerbs(AttributeData attribute)
         {
-            if (attribute.AttributeClass?.Name is "HttpGetAttribute" or "HttpPostAttribute" or "HttpPutAttribute"
-                or "HttpDeleteAttribute" or "HttpPatchAttribute" or "HttpHeadAttribute" or "HttpOptionsAttribute")
-                return true;
-
-            if (attribute.AttributeClass?.Name != "AcceptVerbsAttribute" || attribute.ConstructorArguments.Length != 1)
-                return false;
-
-            var argument = attribute.ConstructorArguments[0];
-            return argument.Kind == TypedConstantKind.Array
-                ? !argument.IsNull && argument.Values.Any(IsSupportedMethod)
-                : IsSupportedMethod(argument);
+            switch (attribute.AttributeClass?.ToDisplayString())
+            {
+                case "Microsoft.AspNetCore.Mvc.HttpGetAttribute": yield return "GET"; break;
+                case "Microsoft.AspNetCore.Mvc.HttpPostAttribute": yield return "POST"; break;
+                case "Microsoft.AspNetCore.Mvc.HttpPutAttribute": yield return "PUT"; break;
+                case "Microsoft.AspNetCore.Mvc.HttpDeleteAttribute": yield return "DELETE"; break;
+                case "Microsoft.AspNetCore.Mvc.HttpPatchAttribute": yield return "PATCH"; break;
+                case "Microsoft.AspNetCore.Mvc.HttpHeadAttribute": yield return "HEAD"; break;
+                case "Microsoft.AspNetCore.Mvc.HttpOptionsAttribute": yield return "OPTIONS"; break;
+                case "Microsoft.AspNetCore.Mvc.AcceptVerbsAttribute" when attribute.ConstructorArguments.Length == 1:
+                    var argument = attribute.ConstructorArguments[0];
+                    if (argument.IsNull) yield break;
+                    if (argument.Kind == TypedConstantKind.Array)
+                    {
+                        foreach (var item in argument.Values)
+                            if (item.Value is string method) yield return method.ToUpperInvariant();
+                    }
+                    else if (argument.Value is string verb)
+                    {
+                        yield return verb.ToUpperInvariant();
+                    }
+                    break;
+            }
         }
-
-        private static bool IsSupportedMethod(TypedConstant argument) =>
-            (argument.Value as string)?.ToUpperInvariant() is "GET" or "POST" or "PUT" or "DELETE" or "PATCH" or "HEAD" or "OPTIONS";
     }
 }

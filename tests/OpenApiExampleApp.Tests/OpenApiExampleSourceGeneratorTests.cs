@@ -6,6 +6,86 @@ namespace OpenApiExampleApp.Tests;
 
 public class OpenApiExampleSourceGeneratorTests
 {
+    [Fact]
+    public void Generator_ArrayProvider_ReportsMissingProviderProperty()
+    {
+        const string source = """
+            using Microsoft.AspNetCore.Mvc;
+            using OpenApiExampleApp.Attributes;
+            public class ForecastDto { }
+            public class ForecastController : ControllerBase
+            {
+                [HttpPost, RequestExample(typeof(ForecastDto[]))]
+                public IActionResult Post() => Ok();
+            }
+            """;
+
+        var (compilation, driver) = CreateCompilationAndDriver(source);
+        var result = driver.GetRunResult();
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal("GEN001", diagnostic.Id);
+        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
+        Assert.Contains("ForecastDto[]", diagnostic.GetMessage());
+        AssertCompiles(compilation, result);
+    }
+
+    [Fact]
+    public void Generator_CompetingGlobalAttribute_CompilesQualifiedReferences()
+    {
+        const string source = """
+            using Microsoft.AspNetCore.Mvc;
+            public sealed class RequestExampleAttribute : System.Attribute { }
+            public sealed class Task { }
+            public sealed class HttpMethod { }
+            public sealed class OpenApiDocument { }
+            public sealed class IOpenApiExample { }
+            public static class Samples
+            {
+                public static Microsoft.OpenApi.IOpenApiExample Example => new Microsoft.OpenApi.OpenApiExample();
+            }
+            public class SampleController : ControllerBase
+            {
+                [HttpPost, global::OpenApiExampleApp.Attributes.RequestExampleAttribute(typeof(Samples))]
+                public IActionResult Post() => Ok();
+            }
+            """;
+
+        var (compilation, driver) = CreateCompilationAndDriver(source);
+        var result = driver.GetRunResult();
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("global::Samples", Assert.Single(result.GeneratedTrees).ToString());
+        AssertCompiles(compilation, result);
+    }
+
+    [Theory]
+    [InlineData("HttpHead")]
+    [InlineData("HttpOptions")]
+    [InlineData("AcceptVerbs(\"HEAD\", \"OPTIONS\")")]
+    public void Generator_BodylessActions_SkipsProviderValidationButKeepsMixedVerbs(string attribute)
+    {
+        var source = $$"""
+            using Microsoft.AspNetCore.Mvc;
+            using OpenApiExampleApp.Attributes;
+            public static class Samples
+            {
+                public static Microsoft.OpenApi.IOpenApiExample Example => new Microsoft.OpenApi.OpenApiExample();
+            }
+            public class SampleController : ControllerBase
+            {
+                [{{attribute}}, RequestExample(typeof(SampleController))]
+                public IActionResult Bodyless() => Ok();
+                [AcceptVerbs("HEAD", "POST"), RequestExample(typeof(Samples))]
+                public IActionResult Mixed() => Ok();
+            }
+            """;
+
+        var (compilation, driver) = CreateCompilationAndDriver(source);
+        var result = driver.GetRunResult();
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("global::Samples", Assert.Single(result.GeneratedTrees).ToString());
+        AssertCompiles(compilation, result);
+    }
+
     [Theory]
     [InlineData("string", "\"invalid\"")]
     [InlineData("int", "42")]
@@ -178,7 +258,8 @@ namespace TestNamespace
         // Assert
         Assert.Empty(runResult.Diagnostics);
         var transformer = Assert.Single(runResult.GeneratedTrees).ToString();
-        Assert.Contains("mediaType.Examples ??= new Dictionary<string, IOpenApiExample>()", transformer);
+        Assert.Contains("mediaType.Examples ??=", transformer);
+        AssertCompiles(compilation, runResult);
     }
 
     [Fact]
