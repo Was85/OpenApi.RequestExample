@@ -136,11 +136,57 @@ public sealed class DemoApiTests : IAsyncLifetime
                 options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
             });
         }
+        builder.Services.AddOpenApi("external", options =>
+        {
+            options.AddDocumentTransformer((document, _, _) =>
+            {
+                document.Components ??= new OpenApiComponents();
+                document.Components.Schemas ??= new Dictionary<string, IOpenApiSchema>();
+                document.Components.Schemas["Order"] = new OpenApiSchema { Type = JsonSchemaType.Integer };
+                document.Workspace ??= new OpenApiWorkspace();
+                var shared = new OpenApiDocument
+                {
+                    Workspace = document.Workspace,
+                    Components = new OpenApiComponents
+                    {
+                        Schemas = new Dictionary<string, IOpenApiSchema>
+                        {
+                            ["Order"] = new OpenApiSchema { Type = JsonSchemaType.String }
+                        },
+                        RequestBodies = new Dictionary<string, IOpenApiRequestBody>()
+                    }
+                };
+                shared.Components.RequestBodies["Shared"] = new OpenApiRequestBody
+                {
+                    Content = new Dictionary<string, OpenApiMediaType>
+                    {
+                        ["application/json"] = new OpenApiMediaType { Schema = new OpenApiSchemaReference("Order", shared) }
+                    }
+                };
+                shared.RegisterComponents();
+                document.Workspace.AddDocumentId("shared.json", shared.BaseUri);
+                var reference = new OpenApiRequestBodyReference("Shared", document, "shared.json");
+                Assert.Equal(JsonSchemaType.String, reference.Content?["application/json"].Schema?.Type);
+                var operation = document.Paths["/examples/action"].Operations?[HttpMethod.Post];
+                Assert.NotNull(operation);
+                operation.RequestBody = reference;
+                return Task.CompletedTask;
+            });
+            options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+        });
         builder.Services.AddOpenApi("component", options =>
         {
             options.AddDocumentTransformer((document, _, _) =>
             {
-                var media = new OpenApiMediaType { Example = new JsonObject { ["source"] = "component" } };
+                var schema = new OpenApiSchemaReference("Order", document, "schemas.json")
+                {
+                    Reference = new JsonSchemaReference
+                    {
+                        Id = "Order", Type = ReferenceType.Schema, ExternalResource = "schemas.json",
+                        HostDocument = document, IsFragment = true
+                    }
+                };
+                var media = new OpenApiMediaType { Schema = schema, Example = new JsonObject { ["source"] = "component" } };
                 var body = new OpenApiRequestBody
                 {
                     Description = "Shared request",
@@ -149,7 +195,7 @@ public sealed class DemoApiTests : IAsyncLifetime
                     {
                         ["Application/Json"] = media,
                         ["text/plain"] = new OpenApiMediaType()
-                    }
+                    }.AsReadOnly()
                 };
                 document.Components ??= new OpenApiComponents();
                 document.Components.RequestBodies ??= new Dictionary<string, IOpenApiRequestBody>();
@@ -204,6 +250,25 @@ public sealed class DemoApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task OpenApi_ExternalBody_KeepsRelativeSchemaInOriginalDocument()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/external.json");
+        var body = document.GetProperty("paths").GetProperty("/examples/action").GetProperty("post").GetProperty("requestBody");
+        Assert.Equal("shared.json#/components/requestBodies/Shared", body.GetProperty("$ref").GetString());
+        Assert.Equal("integer", document.GetProperty("components").GetProperty("schemas").GetProperty("Order").GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task OpenApi_ExternalFragment_KeepsExactSchemaReference()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/component.json");
+        var content = document.GetProperty("paths").GetProperty("/examples/action").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content");
+        var media = Assert.Single(content.EnumerateObject(), entry => entry.Value.TryGetProperty("examples", out _));
+        Assert.Equal("schemas.json#Order", media.Value.GetProperty("schema").GetProperty("$ref").GetString());
+    }
+
+    [Fact]
     public async Task OpenApi_SharedBodyReference_OnlyAnnotatedActionGetsExamples()
     {
         var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/component.json");
@@ -219,6 +284,7 @@ public sealed class DemoApiTests : IAsyncLifetime
         Assert.True(body.GetProperty("required").GetBoolean());
         var content = body.GetProperty("content");
         Assert.True(content.TryGetProperty("text/plain", out _));
+        Assert.Single(content.EnumerateObject(), entry => entry.Name.Equals("application/json", StringComparison.OrdinalIgnoreCase));
         var examples = content.GetProperty("Application/Json").GetProperty("examples");
         Assert.True(examples.TryGetProperty("Default", out _));
         Assert.Equal("component", examples.GetProperty("Existing").GetProperty("value").GetProperty("source").GetString());

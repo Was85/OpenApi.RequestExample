@@ -123,29 +123,55 @@ namespace OpenApiExampleApp.SourceGenerators
                                 var verb = pair.Key.Method.ToUpperInvariant();
                                 if (operation.Metadata?.TryGetValue("x-aspnetcore-id", out var id) != true || id is not string actionId ||
                                     !actions.TryGetValue((actionId, verb), out var method) || !SupportsVerb(method, verb) ||
-                                    operation.RequestBody?.Content is not { } content ||
-                                    !content.TryGetValue("application/json", out var mediaType))
+                                    operation.RequestBody is not { } body || !IsLocalBody(body, document) ||
+                                    body.Content is not { } content)
                                     continue;
+                                string? jsonKey = null;
+                                foreach (var key in content.Keys)
+                                {
+                                    if (!string.Equals(key, "application/json", global::System.StringComparison.OrdinalIgnoreCase)) continue;
+                                    jsonKey = key;
+                                    if (key == "application/json") break;
+                                }
+                                if (jsonKey is null) continue;
+                                var mediaType = content[jsonKey];
                                 var examples = GetMergedExamples(method, mediaType);
                                 if (examples is null) continue;
 
                                 // Request body references can resolve to the same component on several operations.
                                 var localContent = CopyMap(content);
-                                localContent["application/json"] = new global::Microsoft.OpenApi.OpenApiMediaType(mediaType)
+                                localContent[jsonKey] = new global::Microsoft.OpenApi.OpenApiMediaType
                                 {
-                                    Examples = examples,
-                                    Example = null
+                                    Schema = mediaType.Schema,
+                                    Encoding = mediaType.Encoding,
+                                    Extensions = mediaType.Extensions,
+                                    Examples = examples
                                 };
                                 operation.RequestBody = new global::Microsoft.OpenApi.OpenApiRequestBody
                                 {
-                                    Description = operation.RequestBody.Description,
-                                    Required = operation.RequestBody.Required,
-                                    Extensions = operation.RequestBody.Extensions,
+                                    Description = body.Description,
+                                    Required = body.Required,
+                                    Extensions = body.Extensions,
                                     Content = localContent
                                 };
                             }
                         }
                         return global::System.Threading.Tasks.Task.CompletedTask;
+                    }
+
+                    private static bool IsLocalBody(global::Microsoft.OpenApi.IOpenApiRequestBody body, global::Microsoft.OpenApi.OpenApiDocument document)
+                    {
+                        // Inlining an external body changes the base URI for its nested references.
+                        global::System.Collections.Generic.HashSet<object>? visited = null;
+                        while (body is global::Microsoft.OpenApi.OpenApiRequestBodyReference reference)
+                        {
+                            visited ??= new global::System.Collections.Generic.HashSet<object>(global::System.Collections.Generic.ReferenceEqualityComparer.Instance);
+                            if (!visited.Add(reference) || reference.Reference.IsExternal ||
+                                (reference.Reference.HostDocument is { } host && host != document) ||
+                                reference.Target is not { } target) return false;
+                            body = target;
+                        }
+                        return true;
                     }
 
                     private static global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>? GetMergedExamples(
