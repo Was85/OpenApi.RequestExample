@@ -6,12 +6,12 @@
     public class RequestExampleAttribute : Attribute
     {
         private bool OverwriteExisting;
-        public Type ExampleProviderType { get; }
+        public Type? ExampleProviderType { get; }
         public string ExampleProviderProperty { get; }
         public string Name { get; }
         
         public RequestExampleAttribute(
-            Type exampleProviderType,
+            Type? exampleProviderType,
             string exampleProviderProperty ="Example",
             string name = "Default",
             bool overwriteExisting = false)

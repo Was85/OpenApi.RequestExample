@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -34,7 +33,7 @@ namespace OpenApiExampleApp.SourceGenerators
             return hasRequestExampleAttribute;
         }
 
-        private static EndpointInfo GetEndpointInfo(GeneratorSyntaxContext context)
+        private static EndpointInfo? GetEndpointInfo(GeneratorSyntaxContext context)
         {
             var methodDeclaration = (MethodDeclarationSyntax)context.Node;
             var methodSymbol = context.SemanticModel.GetDeclaredSymbol(methodDeclaration) as IMethodSymbol;
@@ -47,13 +46,14 @@ namespace OpenApiExampleApp.SourceGenerators
             var attributeData = methodSymbol.GetAttributes()
                 .FirstOrDefault(attr => attr.AttributeClass?.Name == "RequestExampleAttribute");
 
-            if (attributeData == null)
+            if (attributeData == null || attributeData.ConstructorArguments.Length == 0)
             {
                 return null;
             }
 
             // Extract positional arguments (only exampleType is mandatory)
             var exampleType = attributeData.ConstructorArguments[0].Value?.ToString();
+            if (exampleType == null) return null;
 
             // Handle named arguments with fallback to constructor arguments or defaults
             var exampleProviderProperty = GetArgumentValue(attributeData, "exampleProviderProperty", 1, "Example");
@@ -89,29 +89,24 @@ namespace OpenApiExampleApp.SourceGenerators
             int position,
             T defaultValue)
         {
-            // Check named arguments first
-            if (attributeData.NamedArguments.Any(kv => kv.Key == namedArgument))
+            if (attributeData.NamedArguments.FirstOrDefault(kv => kv.Key == namedArgument).Value.Value is T named)
             {
-                return (T)attributeData.NamedArguments.First(kv => kv.Key == namedArgument).Value.Value;
+                return named;
             }
 
-            // Fallback to positional arguments if named argument isn't provided
-            if (attributeData.ConstructorArguments.Length > position)
-            {
-                return (T)attributeData.ConstructorArguments[position].Value;
-            }
-
-            // Fallback to the default value if neither is provided
-            return defaultValue;
+            return attributeData.ConstructorArguments.Length > position &&
+                   attributeData.ConstructorArguments[position].Value is T value
+                ? value
+                : defaultValue;
         }
 
-        private static void Execute(Compilation compilation, ImmutableArray<EndpointInfo> endpoints, SourceProductionContext context)
+        private static void Execute(Compilation compilation, ImmutableArray<EndpointInfo?> endpoints, SourceProductionContext context)
         {
             var source = GenerateOpenApiTransformer(context, compilation, endpoints);
             context.AddSource("GeneratedOpenApiDocumentTransformer", SourceText.From(source, Encoding.UTF8));
         }
 
-        private static string GenerateOpenApiTransformer(SourceProductionContext context,Compilation compilation, ImmutableArray<EndpointInfo> endpoints)
+        private static string GenerateOpenApiTransformer(SourceProductionContext context,Compilation compilation, ImmutableArray<EndpointInfo?> endpoints)
         {
             var sb = new StringBuilder();
 
@@ -129,7 +124,7 @@ namespace OpenApiExampleApp.SourceGenerators
 
             foreach (var endpoint in endpoints)
             {
-                if (IsRequestExampleApplicable(endpoint.OperationType) == false)
+                if (endpoint == null || IsRequestExampleApplicable(endpoint.OperationType) == false)
                 {
                     // Skip HEAD and OPTIONS methods
                     continue;
@@ -151,11 +146,11 @@ namespace OpenApiExampleApp.SourceGenerators
                 sb.AppendLine($"        // Adding example(s) for {endpoint.Path} ({endpoint.OperationType})");
                 sb.AppendLine($"        if (document.Paths.ContainsKey(\"{endpoint.Path}\"))");
                 sb.AppendLine("        {");
-                sb.AppendLine($"            var operation = document.Paths[\"{endpoint.Path}\"].Operations[HttpMethod.{endpoint.OperationType}];");
-                sb.AppendLine($"            if (operation.RequestBody?.Content?.ContainsKey(\"application/json\") == true)");
+
+                sb.AppendLine($"            if (document.Paths[\"{endpoint.Path}\"].Operations?.TryGetValue(HttpMethod.{endpoint.OperationType}, out var operation) == true &&");
+                sb.AppendLine("                operation.RequestBody?.Content?.TryGetValue(\"application/json\", out var mediaType) == true)");
                 sb.AppendLine("            {");
-                sb.AppendLine($"                var mediaType = operation.RequestBody.Content[\"application/json\"];");
-                sb.AppendLine("                var examples = mediaType.Examples;");
+                sb.AppendLine("                var examples = mediaType.Examples ??= new Dictionary<string, IOpenApiExample>();");
 
                 // Check if the ExampleProviderProperty is a dictionary of examples
                 sb.AppendLine($"                var exampleProvider = {endpoint.ExampleType}.{endpoint.ExampleProviderProperty};");
@@ -221,7 +216,7 @@ namespace OpenApiExampleApp.SourceGenerators
             return type?.GetMembers(propertyName).FirstOrDefault() is IPropertySymbol property && property.IsStatic;
         }
 
-        private static void ReportDiagnostic(SourceProductionContext context, ISymbol symbol, string message, string title, string category)
+        private static void ReportDiagnostic(SourceProductionContext context, ISymbol? symbol, string message, string title, string category)
         {
             var diagnostic = Diagnostic.Create(
                 new DiagnosticDescriptor(
@@ -231,7 +226,7 @@ namespace OpenApiExampleApp.SourceGenerators
                     category: category,
                     DiagnosticSeverity.Error,
                     isEnabledByDefault: true),
-                symbol.Locations.FirstOrDefault());
+                symbol?.Locations.FirstOrDefault());
 
             context.ReportDiagnostic(diagnostic);
         }
@@ -298,7 +293,7 @@ namespace OpenApiExampleApp.SourceGenerators
                 ?.ConstructorArguments.FirstOrDefault().Value?.ToString();
 
             // Handle token replacement (e.g., [controller])
-            if (!string.IsNullOrWhiteSpace(controllerRoute))
+            if (controllerRoute != null && !string.IsNullOrWhiteSpace(controllerRoute))
             {
                 controllerRoute = controllerRoute.Replace("[controller]", RemoveControllerSuffix(controllerSymbol.Name));
             }
@@ -316,17 +311,17 @@ namespace OpenApiExampleApp.SourceGenerators
             var methodRoute = methodRouteAttribute?.ConstructorArguments.FirstOrDefault().Value?.ToString();
 
             // Construct full route: Controller Route + Method Route
-            if (!string.IsNullOrWhiteSpace(controllerRoute) && !string.IsNullOrWhiteSpace(methodRoute))
+            if (controllerRoute != null && !string.IsNullOrWhiteSpace(controllerRoute) && methodRoute != null && !string.IsNullOrWhiteSpace(methodRoute))
             {
                 return $"/{controllerRoute.TrimEnd('/')}/{methodRoute.TrimStart('/')}";
             }
 
-            if (!string.IsNullOrWhiteSpace(controllerRoute))
+            if (controllerRoute != null && !string.IsNullOrWhiteSpace(controllerRoute))
             {
                 return $"/{controllerRoute.TrimEnd('/')}";
             }
 
-            if (!string.IsNullOrWhiteSpace(methodRoute))
+            if (methodRoute != null && !string.IsNullOrWhiteSpace(methodRoute))
             {
                 return $"/{RemoveControllerSuffix(controllerSymbol.Name)}/{methodRoute.TrimStart('/')}";
             }

@@ -13,7 +13,7 @@ on:
 env:
   MAJOR: 1
   MINOR: 0
-  PATCH: 6
+  PATCH: 7
   LABEL: preview
   SOLUTION_PATH: 'OpenApiExampleApp.sln'
 
@@ -79,6 +79,7 @@ jobs:
         run: |
           dotnet test ${{ env.SOLUTION_PATH }} \
             --configuration Release \
+            --no-build \
             --verbosity normal \
             --logger "trx;LogFileName=test-results.trx"
 
@@ -92,7 +93,7 @@ jobs:
 
       - name: Create NuGet Package
         run: |
-          dotnet pack ${{ env.SOLUTION_PATH }} \
+          dotnet pack src/OpenApiExampleApp/OpenApiExampleApp.csproj --no-build \
             --configuration Release \
             -p:VersionPrefix=${{ needs.calculate_version.outputs.version_prefix }} \
             -p:VersionSuffix=${{ needs.calculate_version.outputs.version_suffix }} \

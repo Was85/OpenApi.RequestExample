@@ -50,9 +50,9 @@ namespace TestNamespace
         var runResult = driver.GetRunResult();
 
         // Assert
-        Assert.NotNull(runResult);
-        // Generator should produce output if there are matching attributes
-        Assert.True(runResult.GeneratedTrees.Length >= 0);
+        Assert.Empty(runResult.Diagnostics);
+        var transformer = Assert.Single(runResult.GeneratedTrees).ToString();
+        Assert.Contains("mediaType.Examples ??= new Dictionary<string, IOpenApiExample>()", transformer);
     }
 
     [Fact]
@@ -359,36 +359,15 @@ namespace TestNamespace
         var references = new List<MetadataReference>
         {
             MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(System.Runtime.AssemblyTargetedPatchBandAttribute).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(OpenApiExampleApp.Attributes.RequestExampleAttribute).Assembly.Location),
+            MetadataReference.CreateFromFile(System.Reflection.Assembly.Load("System.Runtime").Location),
+            MetadataReference.CreateFromFile(typeof(Microsoft.AspNetCore.Mvc.ControllerBase).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(Microsoft.AspNetCore.Mvc.IActionResult).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(Microsoft.CSharp.RuntimeBinder.CSharpArgumentInfo).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(System.Collections.Generic.List<>).Assembly.Location),
+            MetadataReference.CreateFromFile(System.Reflection.Assembly.Load("netstandard").Location),
             MetadataReference.CreateFromFile(typeof(System.Linq.Enumerable).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(Microsoft.OpenApi.IOpenApiExample).Assembly.Location),
         };
-
-        // Try to load ASP.NET Core assemblies
-        try
-        {
-            var aspNetCoreAssembly = AppDomain.CurrentDomain.GetAssemblies()
-                .FirstOrDefault(a => a.GetName().Name == "Microsoft.AspNetCore.Mvc.Core");
-            
-            if (aspNetCoreAssembly != null)
-            {
-                references.Add(MetadataReference.CreateFromFile(aspNetCoreAssembly.Location));
-            }
-
-            var aspNetCoreAbstractions = AppDomain.CurrentDomain.GetAssemblies()
-                .FirstOrDefault(a => a.GetName().Name == "Microsoft.AspNetCore.Mvc.Abstractions");
-            
-            if (aspNetCoreAbstractions != null)
-            {
-                references.Add(MetadataReference.CreateFromFile(aspNetCoreAbstractions.Location));
-            }
-        }
-        catch
-        {
-            // Continue without ASP.NET Core references if not available
-        }
 
         var compilation = CSharpCompilation.Create(
             "TestAssembly",
