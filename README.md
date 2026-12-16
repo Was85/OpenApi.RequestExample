@@ -90,6 +90,8 @@ If another transformer has already set a single JSON `example`, the generator pr
 
 Passing `null` as the provider type produces compiler error `GEN002`. Supply a type such as `typeof(ForecastExamples)`.
 
+Use an MVC verb attribute such as `[HttpPost]` or a single verb such as `[AcceptVerbs("POST")]`. If an action has no recognized verb or lists multiple verbs in `AcceptVerbs`, the generator reports warning `GEN003` and continues with the other actions.
+
 ## License
 
 MIT

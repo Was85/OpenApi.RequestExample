@@ -19,6 +19,11 @@ namespace OpenApiExampleApp.SourceGenerators
             "RequestExample requires a non-null provider type. Use typeof(YourExampleProvider).",
             "OpenApiExample", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        private static readonly DiagnosticDescriptor s_unsupportedVerb = new(
+            "GEN003", "Unsupported request example action",
+            "Cannot generate a request example for '{0}'. Specify one supported HTTP verb on the action.",
+            "OpenApiExample", DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
             var targets = context.SyntaxProvider.ForAttributeWithMetadataName(
@@ -130,7 +135,15 @@ namespace OpenApiExampleApp.SourceGenerators
 
             foreach (var endpoint in endpoints)
             {
-                if (endpoint == null || IsRequestExampleApplicable(endpoint.OperationType) == false)
+                if (endpoint == null) continue;
+                if (endpoint.OperationType.Length == 0)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(s_unsupportedVerb,
+                        endpoint.Symbol?.Locations.FirstOrDefault(), endpoint.Symbol?.Name));
+                    continue;
+                }
+
+                if (IsRequestExampleApplicable(endpoint.OperationType) == false)
                 {
                     // Skip HEAD and OPTIONS methods
                     continue;
@@ -205,7 +218,7 @@ namespace OpenApiExampleApp.SourceGenerators
                 sb.AppendLine("                    var key = \"Existing\";");
                 sb.AppendLine("                    for (int suffix = 2; examples.ContainsKey(key); suffix++)");
                 sb.AppendLine("                        key = \"Existing\" + suffix;");
-                sb.AppendLine("                    examples.Add(key, new OpenApiExample { Value = existing });");
+                sb.AppendLine("                    examples.Add(key, new global::Microsoft.OpenApi.OpenApiExample { Value = existing });");
                 sb.AppendLine("                    mediaType.Example = null;");
                 sb.AppendLine("                }");
                 sb.AppendLine("            }");
@@ -273,9 +286,28 @@ namespace OpenApiExampleApp.SourceGenerators
             {
                 return "Options";
             }
-            string attrCommaSeparated = string.Join(",", attributes.Select(attr => attr.AttributeClass?.Name));
 
-            throw new System.Exception($"Unsupported HTTP method. {attrCommaSeparated}");
+            var acceptVerbs = attributes.FirstOrDefault(attr => attr.AttributeClass?.Name == "AcceptVerbsAttribute");
+            if (acceptVerbs == null || acceptVerbs.ConstructorArguments.Length != 1) return string.Empty;
+
+            var argument = acceptVerbs.ConstructorArguments[0];
+            if (argument.Kind == TypedConstantKind.Array)
+            {
+                if (argument.IsNull || argument.Values.Length != 1) return string.Empty;
+                argument = argument.Values[0];
+            }
+
+            return (argument.Value as string)?.ToUpperInvariant() switch
+            {
+                "GET" => "Get",
+                "POST" => "Post",
+                "PUT" => "Put",
+                "DELETE" => "Delete",
+                "PATCH" => "Patch",
+                "HEAD" => "Head",
+                "OPTIONS" => "Options",
+                _ => string.Empty
+            };
         }
 
         private static string ExtractRoute(IMethodSymbol methodSymbol)
@@ -303,7 +335,11 @@ namespace OpenApiExampleApp.SourceGenerators
                                         attr.AttributeClass?.Name == "HttpHeadAttribute" ||   
                                         attr.AttributeClass?.Name == "HttpOptionsAttribute"); 
 
-            var methodRoute = methodRouteAttribute?.ConstructorArguments.FirstOrDefault().Value?.ToString();
+            var methodRoute = methodRouteAttribute?.ConstructorArguments.FirstOrDefault().Value?.ToString()
+                ?? methodSymbol.GetAttributes().FirstOrDefault(attr => attr.AttributeClass?.Name == "AcceptVerbsAttribute")
+                    ?.NamedArguments.FirstOrDefault(pair => pair.Key == "Route").Value.Value as string
+                ?? methodSymbol.GetAttributes().FirstOrDefault(attr => attr.AttributeClass?.Name == "RouteAttribute")
+                    ?.ConstructorArguments.FirstOrDefault().Value as string;
 
             // Construct full route: Controller Route + Method Route
             if (controllerRoute != null && !string.IsNullOrWhiteSpace(controllerRoute) && methodRoute != null && !string.IsNullOrWhiteSpace(methodRoute))

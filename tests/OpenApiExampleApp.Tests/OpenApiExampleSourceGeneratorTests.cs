@@ -7,6 +7,82 @@ namespace OpenApiExampleApp.Tests;
 public class OpenApiExampleSourceGeneratorTests
 {
     [Fact]
+    public void Generator_OpenApiExampleNamespace_CompilesTransformer()
+    {
+        const string source = """
+            using Microsoft.AspNetCore.Mvc;
+            using OpenApiExampleApp.Attributes;
+            namespace OpenApiExample;
+
+            public static class Samples
+            {
+                public static Microsoft.OpenApi.IOpenApiExample Example => new Microsoft.OpenApi.OpenApiExample();
+            }
+
+            [Route("orders")]
+            public class OrdersController : ControllerBase
+            {
+                [HttpPost, RequestExample(typeof(Samples))]
+                public IActionResult Create() => Ok();
+            }
+            """;
+
+        var (compilation, driver) = CreateCompilationAndDriver(source);
+        var result = driver.GetRunResult();
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("/orders", Assert.Single(result.GeneratedTrees).ToString());
+        AssertCompiles(compilation, result);
+    }
+
+    [Theory]
+    [InlineData("\"POST\"", "/orders", "Post")]
+    [InlineData("new[] { \"patch\" }, Route = \"edit\"", "/orders/edit", "Patch")]
+    public void Generator_AliasedAcceptVerbs_CompilesValidActionsAndReportsUnsupportedAction(
+        string arguments, string path, string operation)
+    {
+        var source = $$"""
+            using Microsoft.AspNetCore.Mvc;
+            using Sample = OpenApiExampleApp.Attributes.RequestExampleAttribute;
+            namespace Api;
+
+            public static class Samples
+            {
+                public static Microsoft.OpenApi.IOpenApiExample Example => new Microsoft.OpenApi.OpenApiExample();
+            }
+
+            [Route("orders")]
+            public class OrdersController : ControllerBase
+            {
+                [AcceptVerbs({{arguments}}), Sample(typeof(Samples))]
+                public IActionResult Save() => Ok();
+
+                [AcceptVerbs("POST", "PUT"), Sample(typeof(Samples))]
+                public IActionResult Ambiguous() => Ok();
+
+                [HttpPut("replace"), Sample(typeof(Samples))]
+                public IActionResult Replace() => Ok();
+            }
+            """;
+
+        var (compilation, driver) = CreateCompilationAndDriver(source);
+        var result = driver.GetRunResult();
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal("GEN003", diagnostic.Id);
+        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+        Assert.Equal("Ambiguous", diagnostic.Location.SourceTree?.GetText().ToString(diagnostic.Location.SourceSpan));
+        var generated = Assert.Single(result.GeneratedTrees).ToString();
+        Assert.Contains($"document.Paths[\"{path}\"].Operations?.TryGetValue(HttpMethod.{operation},", generated);
+        Assert.Contains("document.Paths[\"/orders/replace\"].Operations?.TryGetValue(HttpMethod.Put,", generated);
+        AssertCompiles(compilation, result);
+    }
+
+    private static void AssertCompiles(Compilation compilation, GeneratorDriverRunResult result)
+    {
+        var output = compilation.AddSyntaxTrees(result.GeneratedTrees).Emit(Stream.Null);
+        Assert.True(output.Success, string.Join(Environment.NewLine, output.Diagnostics));
+    }
+
+    [Fact]
     public void Generator_NullProvider_ReportsErrorAtAttribute()
     {
         const string source = """
@@ -388,6 +464,10 @@ namespace TestNamespace
             MetadataReference.CreateFromFile(System.Reflection.Assembly.Load("netstandard").Location),
             MetadataReference.CreateFromFile(typeof(System.Linq.Enumerable).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(Microsoft.OpenApi.IOpenApiExample).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(Microsoft.AspNetCore.OpenApi.IOpenApiDocumentTransformer).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(HttpMethod).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(System.Text.Json.Nodes.JsonNode).Assembly.Location),
+            MetadataReference.CreateFromFile(System.Reflection.Assembly.Load("System.Collections").Location),
         };
 
         var compilation = CSharpCompilation.Create(
