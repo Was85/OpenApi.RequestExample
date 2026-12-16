@@ -13,13 +13,13 @@
         public RequestExampleAttribute(
             Type exampleProviderType,
             string exampleProviderProperty ="Example",
-            string name = "Default",
+            string? name = "Default",
             bool overwriteExisting = false)
         {
             OverwriteExisting = overwriteExisting;
             ExampleProviderType = exampleProviderType;
             ExampleProviderProperty = exampleProviderProperty;
-            Name = name;
+            Name = name ?? "Default";
         }
     }
 

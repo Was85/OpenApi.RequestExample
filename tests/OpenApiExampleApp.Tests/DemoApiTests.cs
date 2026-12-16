@@ -36,6 +36,13 @@ public sealed class DemoApiTests : IAsyncLifetime
                 {
                     ["Existing"] = new OpenApiExample { Value = new JsonObject { ["summary"] = "Reserved" } }
                 };
+                foreach (var path in new[] { "/examples/keep", "/examples/overwrite" })
+                {
+                    var target = document.Paths[path].Operations?[HttpMethod.Post]
+                        .RequestBody?.Content?["application/json"];
+                    Assert.NotNull(target);
+                    target.Example = new JsonObject { ["summary"] = "Original" };
+                }
                 return Task.CompletedTask;
             });
             options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
@@ -55,6 +62,51 @@ public sealed class DemoApiTests : IAsyncLifetime
     {
         _client.Dispose();
         await _app.DisposeAsync();
+    }
+
+    private async Task<JsonElement> GetPostMediaAsync(string path)
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        return document.GetProperty("paths").GetProperty(path).GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json");
+    }
+
+    [Theory]
+    [InlineData("/examples/null-keep")]
+    [InlineData("/examples/null-overwrite")]
+    public async Task OpenApi_NullName_UsesDefaultKey(string path)
+    {
+        var media = await GetPostMediaAsync(path);
+        var example = media.GetProperty("examples").GetProperty("Default").GetProperty("value");
+        Assert.Equal("Cloudy", example.GetProperty("Summary").GetString());
+    }
+
+    [Theory]
+    [InlineData("/examples/keep")]
+    [InlineData("/examples/overwrite")]
+    public async Task OpenApi_MultipleProviders_PreservesOriginalAfterMerging(string path)
+    {
+        var media = await GetPostMediaAsync(path);
+        Assert.False(media.TryGetProperty("example", out _));
+        var examples = media.GetProperty("examples");
+        Assert.Equal("Stormy", examples.GetProperty("Existing").GetProperty("value").GetProperty("Summary").GetString());
+        Assert.Equal("Original", examples.GetProperty("Existing2").GetProperty("value").GetProperty("summary").GetString());
+        Assert.Equal("Cloudy", examples.GetProperty("Default").GetProperty("value").GetProperty("Summary").GetString());
+    }
+
+    [Fact]
+    public async Task OpenApi_ControllerProviderUsedElsewhere_DoesNotApplyToUnannotatedAction()
+    {
+        var media = await GetPostMediaAsync("/examples/plain");
+        Assert.False(media.TryGetProperty("examples", out _));
+    }
+
+    [Fact]
+    public async Task OpenApi_ControllerAndActionProviders_UsesOnlyActionProvider()
+    {
+        var media = await GetPostMediaAsync("/examples/action");
+        var example = media.GetProperty("examples").GetProperty("Default").GetProperty("value");
+        Assert.Equal("Cloudy", example.GetProperty("Summary").GetString());
     }
 
     [Theory]

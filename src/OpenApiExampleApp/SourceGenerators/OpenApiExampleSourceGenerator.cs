@@ -30,7 +30,7 @@ namespace OpenApiExampleApp.SourceGenerators
         {
             var targets = context.SyntaxProvider.ForAttributeWithMetadataName(
                 "OpenApiExampleApp.Attributes.RequestExampleAttribute",
-                static (_, _) => true,
+                static (node, _) => node is Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax,
                 static (ctx, _) => ctx);
 
             context.RegisterSourceOutput(targets, static (spc, target) =>
@@ -112,12 +112,14 @@ namespace OpenApiExampleApp.SourceGenerators
                             if (operation.Metadata?.TryGetValue("x-aspnetcore-id", out var id) == true && !action.Id.Equals(id))
                                 continue;
 
-                            foreach (var metadata in action.EndpointMetadata)
+                            // MVC endpoint metadata also contains controller attributes. Only actions register providers.
+                            IDictionary<string, IOpenApiExample>? examples = null;
+                            foreach (RequestExampleAttribute attribute in action.MethodInfo.GetCustomAttributes(
+                                typeof(RequestExampleAttribute), inherit: false))
                             {
-                                if (metadata is not RequestExampleAttribute attribute) continue;
                                 var provider = GetExamples(attribute);
                                 if (provider is null) continue;
-                                var examples = mediaType.Examples ??= new Dictionary<string, IOpenApiExample>();
+                                examples ??= mediaType.Examples ??= new Dictionary<string, IOpenApiExample>();
                                 if (provider is IDictionary<string, IOpenApiExample> named)
                                 {
                                     foreach (var pair in named)
@@ -129,16 +131,16 @@ namespace OpenApiExampleApp.SourceGenerators
                                 {
                                     examples[attribute.Name] = single;
                                 }
+                            }
 
-                                // OpenAPI forbids both example and examples on the same media type.
-                                if (mediaType.Example is { } existing)
-                                {
-                                    var key = "Existing";
-                                    for (var suffix = 2; examples.ContainsKey(key); suffix++)
-                                        key = "Existing" + suffix;
-                                    examples.Add(key, new global::Microsoft.OpenApi.OpenApiExample { Value = existing });
-                                    mediaType.Example = null;
-                                }
+                            // Reserve a unique key only after every provider has claimed its names.
+                            if (examples is not null && mediaType.Example is { } existing)
+                            {
+                                var key = "Existing";
+                                for (var suffix = 2; examples.ContainsKey(key); suffix++)
+                                    key = "Existing" + suffix;
+                                examples.Add(key, new global::Microsoft.OpenApi.OpenApiExample { Value = existing });
+                                mediaType.Example = null;
                             }
                         }
                         return Task.CompletedTask;

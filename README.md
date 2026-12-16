@@ -79,14 +79,16 @@ Run the application in Development and open `/openapi/v1.json`. Look under the r
 
 ## Attribute options
 
+Apply `[RequestExample]` to the action method. The generator ignores controller-level attributes. You can apply multiple attributes to the same action.
+
 | Parameter | Default | Purpose |
 | --- | --- | --- |
 | `exampleProviderType` | Required | Type containing the static property that supplies the examples. |
 | `exampleProviderProperty` | `"Example"` | Name of the static property. |
-| `name` | `"Default"` | Key for a single `IOpenApiExample`. Dictionaries use their own keys. |
+| `name` | `"Default"` | Key for a single `IOpenApiExample`. A null name uses `"Default"`. Dictionaries use their own keys. |
 | `overwriteExisting` | `false` | Set to `true` to replace an existing example with the same key. |
 
-If another transformer has already set a single JSON `example`, the generator preserves it as a named entry in `examples` alongside the new values. It uses `Existing`, then `Existing2`, `Existing3` and so on to avoid overwriting a named example.
+After merging all providers for an action, the generator preserves any single JSON `example` set by an earlier transformer as a named entry in `examples`. It uses the first available key from `Existing`, `Existing2`, `Existing3` and so on.
 
 Passing `null` as the provider type produces compiler error `GEN002`. Supply a type such as `typeof(ForecastExamples)`.
 
