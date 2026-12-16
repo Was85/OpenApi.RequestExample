@@ -30,15 +30,16 @@ public class OpenApiExampleSourceGeneratorTests
         var (compilation, driver) = CreateCompilationAndDriver(source);
         var result = driver.GetRunResult();
         Assert.Empty(result.Diagnostics);
-        Assert.Contains("/orders", Assert.Single(result.GeneratedTrees).ToString());
+        Assert.Contains("global::OpenApiExample.Samples", Assert.Single(result.GeneratedTrees).ToString());
         AssertCompiles(compilation, result);
     }
 
     [Theory]
-    [InlineData("\"POST\"", "/orders", "Post")]
-    [InlineData("new[] { \"patch\" }, Route = \"edit\"", "/orders/edit", "Patch")]
+    [InlineData("\"POST\"")]
+    [InlineData("new[] { \"patch\" }, Route = \"edit\"")]
+    [InlineData("\"POST\", \"PUT\"")]
     public void Generator_AliasedAcceptVerbs_CompilesValidActionsAndReportsUnsupportedAction(
-        string arguments, string path, string operation)
+        string arguments)
     {
         var source = $$"""
             using Microsoft.AspNetCore.Mvc;
@@ -56,8 +57,8 @@ public class OpenApiExampleSourceGeneratorTests
                 [AcceptVerbs({{arguments}}), Sample(typeof(Samples))]
                 public IActionResult Save() => Ok();
 
-                [AcceptVerbs("POST", "PUT"), Sample(typeof(Samples))]
-                public IActionResult Ambiguous() => Ok();
+                [AcceptVerbs("CUSTOM"), Sample(typeof(Samples))]
+                public IActionResult Unsupported() => Ok();
 
                 [HttpPut("replace"), Sample(typeof(Samples))]
                 public IActionResult Replace() => Ok();
@@ -69,10 +70,9 @@ public class OpenApiExampleSourceGeneratorTests
         var diagnostic = Assert.Single(result.Diagnostics);
         Assert.Equal("GEN003", diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
-        Assert.Equal("Ambiguous", diagnostic.Location.SourceTree?.GetText().ToString(diagnostic.Location.SourceSpan));
+        Assert.Equal("Unsupported", diagnostic.Location.SourceTree?.GetText().ToString(diagnostic.Location.SourceSpan));
         var generated = Assert.Single(result.GeneratedTrees).ToString();
-        Assert.Contains($"document.Paths[\"{path}\"].Operations?.TryGetValue(HttpMethod.{operation},", generated);
-        Assert.Contains("document.Paths[\"/orders/replace\"].Operations?.TryGetValue(HttpMethod.Put,", generated);
+        Assert.Contains("global::Api.Samples", generated);
         AssertCompiles(compilation, result);
     }
 
@@ -460,6 +460,7 @@ namespace TestNamespace
             MetadataReference.CreateFromFile(System.Reflection.Assembly.Load("System.Runtime").Location),
             MetadataReference.CreateFromFile(typeof(Microsoft.AspNetCore.Mvc.ControllerBase).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(Microsoft.AspNetCore.Mvc.IActionResult).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(Microsoft.AspNetCore.Mvc.ApiExplorer.ApiDescriptionGroup).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(Microsoft.CSharp.RuntimeBinder.CSharpArgumentInfo).Assembly.Location),
             MetadataReference.CreateFromFile(System.Reflection.Assembly.Load("netstandard").Location),
             MetadataReference.CreateFromFile(typeof(System.Linq.Enumerable).Assembly.Location),

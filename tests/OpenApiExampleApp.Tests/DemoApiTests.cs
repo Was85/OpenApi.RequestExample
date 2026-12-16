@@ -57,6 +57,40 @@ public sealed class DemoApiTests : IAsyncLifetime
         await _app.DisposeAsync();
     }
 
+    [Theory]
+    [InlineData("post", "/Orders/Create")]
+    [InlineData("post", "/absolute")]
+    [InlineData("post", "/other")]
+    [InlineData("post", "/products")]
+    [InlineData("post", "/products/{id}")]
+    [InlineData("put", "/products/replace")]
+    [InlineData("post", "/products/multi")]
+    [InlineData("put", "/products/multi")]
+    public async Task OpenApi_ResolvedMvcRoute_HasActionExample(string method, string path)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), path.Replace("{id}", "42"))
+        {
+            Content = JsonContent.Create(new { summary = "Cloudy" })
+        };
+        using var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        var media = document.GetProperty("paths").GetProperty(path).GetProperty(method)
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json");
+        var example = media.GetProperty("examples").GetProperty("Default").GetProperty("value");
+        Assert.Equal("Cloudy", example.GetProperty("Summary").GetString());
+    }
+
+    [Fact]
+    public async Task OpenApi_SamePathDifferentAction_DoesNotInheritExample()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        var media = document.GetProperty("paths").GetProperty("/products/replace").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json");
+        Assert.False(media.TryGetProperty("examples", out _));
+    }
+
     [Fact]
     public async Task OpenApi_ExistingExample_PreservesValueAlongsideNamedExamples()
     {

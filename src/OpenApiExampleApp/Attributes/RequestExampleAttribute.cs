@@ -5,7 +5,7 @@
     [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
     public class RequestExampleAttribute : Attribute
     {
-        private bool OverwriteExisting;
+        public bool OverwriteExisting { get; }
         public Type ExampleProviderType { get; }
         public string ExampleProviderProperty { get; }
         public string Name { get; }
