@@ -87,7 +87,7 @@ public sealed class DemoApiTests : IAsyncLifetime
                 options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
             });
         }
-        foreach (var name in new[] { "first", "second", "readonly" })
+        foreach (var name in new[] { "first", "second", "readonly", "distinct" })
         {
             builder.Services.AddOpenApi(name, options =>
             {
@@ -97,13 +97,18 @@ public sealed class DemoApiTests : IAsyncLifetime
                         .RequestBody?.Content?["application/json"];
                     Assert.NotNull(media);
                     media.Examples = name == "readonly" ? _shared.AsReadOnly() : _shared;
+                    if (name == "distinct")
+                        media.Examples = new Dictionary<string, IOpenApiExample>(_shared, StringComparer.Ordinal)
+                        {
+                            ["default"] = new OpenApiExample { Summary = "Lowercase" }
+                        }.AsReadOnly();
                     media.Example = new JsonObject { ["document"] = name };
                     return Task.CompletedTask;
                 });
                 options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
             });
         }
-        foreach (var kind in new[] { "sorted", "concurrent", "list", "immutable", "frozen", "immutable-sorted", "dictionary", "ordered" })
+        foreach (var kind in new[] { "sorted", "concurrent", "list", "immutable", "frozen", "immutable-sorted", "dictionary", "ordered", "wrapped" })
         {
             builder.Services.AddOpenApi(kind, options =>
             {
@@ -118,6 +123,7 @@ public sealed class DemoApiTests : IAsyncLifetime
                     {
                         "sorted" => new SortedDictionary<string, IOpenApiExample>(seed, comparer),
                         "ordered" => new OrderedDictionary<string, IOpenApiExample>(seed, comparer),
+                        "wrapped" => seed.AsReadOnly(),
                         "list" => new SortedList<string, IOpenApiExample>(seed, comparer),
                         "concurrent" => new System.Collections.Concurrent.ConcurrentDictionary<string, IOpenApiExample>(seed, comparer),
                         "immutable" => System.Collections.Immutable.ImmutableDictionary.CreateRange(comparer, seed),
@@ -210,6 +216,13 @@ public sealed class DemoApiTests : IAsyncLifetime
                 return Task.CompletedTask;
             });
             options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+            options.AddDocumentTransformer((document, _, _) =>
+            {
+                var content = document.Paths["/examples/action"].Operations?[HttpMethod.Post].RequestBody?.Content;
+                Assert.NotNull(content);
+                Assert.True(content["application/json"].Examples?.ContainsKey("Default"));
+                return Task.CompletedTask;
+            });
         });
         foreach (var name in new[] { "unregistered", "replaced", "collision", "chain" })
         {
@@ -221,7 +234,10 @@ public sealed class DemoApiTests : IAsyncLifetime
                     var bodies = document.Components.RequestBodies ??= new Dictionary<string, IOpenApiRequestBody>();
                     var media = new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.Integer } };
                     if (name == "collision")
-                        media.Examples = new Dictionary<string, IOpenApiExample> { ["Default"] = new OpenApiExample { Summary = "Original" } };
+                        media.Examples = new Dictionary<string, IOpenApiExample>(StringComparer.OrdinalIgnoreCase)
+                        {
+                            ["default"] = new OpenApiExample { Summary = "Original" }
+                        }.AsReadOnly();
                     var current = new OpenApiRequestBody
                     {
                         Required = true,
@@ -385,6 +401,7 @@ public sealed class DemoApiTests : IAsyncLifetime
     [InlineData("frozen")]
     [InlineData("dictionary")]
     [InlineData("ordered")]
+    [InlineData("wrapped")]
     public async Task OpenApi_CaseInsensitiveKeys_RespectsOverwrite(string kind)
     {
         var document = await _client.GetFromJsonAsync<JsonElement>($"/openapi/{kind}.json");
@@ -396,6 +413,17 @@ public sealed class DemoApiTests : IAsyncLifetime
             Assert.Equal("default", entry.Name, ignoreCase: true);
             Assert.Equal(expected, entry.Value.GetProperty("value").GetProperty("Summary").GetString());
         }
+    }
+
+    [Fact]
+    public async Task OpenApi_ReadOnlyOrdinalMap_PreservesDistinctSpellings()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/distinct.json");
+        var examples = document.GetProperty("paths").GetProperty("/examples/action").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
+        Assert.Equal("Shared", examples.GetProperty("Default").GetProperty("summary").GetString());
+        Assert.Equal("Lowercase", examples.GetProperty("default").GetProperty("summary").GetString());
+        Assert.True(examples.TryGetProperty("Existing", out _));
     }
 
     [Theory]

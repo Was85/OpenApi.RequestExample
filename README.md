@@ -92,7 +92,7 @@ Keep ASP.NET Core's `x-aspnetcore-id` operation metadata intact until the transf
 | `name` | `"Default"` | Key for a single `IOpenApiExample`. A null name uses `"Default"`. Dictionaries use their own keys. |
 | `overwriteExisting` | `false` | Set to `true` to replace an existing example with the same key. |
 
-The transformer copies existing examples before merging so operations can safely share a dictionary. It preserves the key comparer of standard .NET dictionaries, including sorted, ordered, concurrent, frozen and immutable dictionaries. Custom collections and read-only wrappers that hide their comparer are copied using case-sensitive string keys.
+The transformer copies existing examples before merging so operations can safely share a dictionary. It preserves the key comparer of standard .NET dictionaries, including sorted, ordered, concurrent, frozen and immutable dictionaries. When a wrapper hides its comparer, the transformer checks whether an existing key can be looked up with different casing. It uses ordinal comparison if it cannot detect case-insensitive lookup or if the original map stores distinct keys that differ only by case.
 
 After merging all providers for an action, the generator preserves any single JSON `example` set by an earlier transformer as a named entry in `examples`. It uses the first available key from `Existing`, `Existing2`, `Existing3` and so on.
 

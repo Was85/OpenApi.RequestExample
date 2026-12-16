@@ -262,7 +262,23 @@ namespace OpenApiExampleApp.SourceGenerators
                             global::System.Collections.Frozen.FrozenDictionary<string, T> frozen => frozen.Comparer,
                             _ => null
                         };
-                        return new global::System.Collections.Generic.Dictionary<string, T>(source, equality);
+                        if (equality is not null)
+                            return new global::System.Collections.Generic.Dictionary<string, T>(source, equality);
+
+                        // Read-only wrappers hide their comparer. Check an alternate spelling against
+                        // the original map, but never combine keys that the original stored separately.
+                        var copy = new global::System.Collections.Generic.Dictionary<string, T>(source.Count, global::System.StringComparer.OrdinalIgnoreCase);
+                        var ignoresCase = false;
+                        foreach (var entry in source)
+                        {
+                            if (!copy.TryAdd(entry.Key, entry.Value))
+                                return new global::System.Collections.Generic.Dictionary<string, T>(source, global::System.StringComparer.Ordinal);
+                            if (ignoresCase) continue;
+                            var variant = entry.Key.ToUpperInvariant();
+                            if (variant == entry.Key) variant = entry.Key.ToLowerInvariant();
+                            ignoresCase = variant != entry.Key && source.ContainsKey(variant);
+                        }
+                        return ignoresCase ? copy : new global::System.Collections.Generic.Dictionary<string, T>(source, global::System.StringComparer.Ordinal);
                     }
 
                     private static bool SupportsVerb(global::System.Reflection.MethodInfo method, string verb)
