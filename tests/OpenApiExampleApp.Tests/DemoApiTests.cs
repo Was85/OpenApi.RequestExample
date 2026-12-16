@@ -41,7 +41,7 @@ public sealed class DemoApiTests : IAsyncLifetime
                 {
                     ["Existing"] = new OpenApiExample { Value = new JsonObject { ["summary"] = "Reserved" } }
                 };
-                foreach (var path in new[] { "/examples/keep", "/examples/overwrite", "/examples/empty", "/examples/unsupported-value" })
+                foreach (var path in new[] { "/examples/keep", "/examples/overwrite", "/examples/empty", "/examples/unsupported-value", "/examples/null-only" })
                 {
                     var target = document.Paths[path].Operations?[HttpMethod.Post]
                         .RequestBody?.Content?["application/json"];
@@ -106,11 +106,30 @@ public sealed class DemoApiTests : IAsyncLifetime
     [Theory]
     [InlineData("/examples/empty")]
     [InlineData("/examples/unsupported-value")]
+    [InlineData("/examples/null-only")]
     public async Task OpenApi_NoUsableExamples_LeavesSingularExampleUnchanged(string path)
     {
         var media = await GetPostMediaAsync(path);
         Assert.Equal("Original", media.GetProperty("example").GetProperty("summary").GetString());
         Assert.False(media.TryGetProperty("examples", out _));
+    }
+
+    [Theory]
+    [InlineData("/examples/shared", "Cloudy")]
+    [InlineData("/examples/exclusive", "Stormy")]
+    public async Task OpenApi_DerivedPostAttribute_UsesProviderRegardlessOfOtherActions(string path, string summary)
+    {
+        var media = await GetPostMediaAsync(path);
+        var example = media.GetProperty("examples").GetProperty("Default").GetProperty("value");
+        Assert.Equal(summary, example.GetProperty("Summary").GetString());
+    }
+
+    [Fact]
+    public async Task OpenApi_NullDictionaryReplacement_PreservesEarlierProvider()
+    {
+        var media = await GetPostMediaAsync("/examples/null-replacement");
+        var example = media.GetProperty("examples").GetProperty("Default").GetProperty("value");
+        Assert.Equal("Cloudy", example.GetProperty("Summary").GetString());
     }
 
     [Fact]

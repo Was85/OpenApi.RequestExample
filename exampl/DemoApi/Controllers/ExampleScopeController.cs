@@ -2,6 +2,7 @@ using DemoApi.Dtos;
 using DemoApi.RequestExamples;
 using Microsoft.AspNetCore.Mvc;
 using OpenApiExampleApp.Attributes;
+using Microsoft.OpenApi;
 
 namespace DemoApi.Controllers;
 
@@ -43,6 +44,28 @@ public sealed class ExampleMergeController : ControllerBase
 
     public static object UnsupportedValue => "not an OpenAPI example";
 
+    [HttpPost("null-only")]
+    [RequestExample(typeof(ExampleMergeController), nameof(NullEntries))]
+    public IActionResult NullOnly(NamedExampleDto input) => Ok(input);
+
+    [HttpPost("null-replacement")]
+    [RequestExample(typeof(NamedExamples))]
+    [RequestExample(typeof(ExampleMergeController), nameof(NullEntries), overwriteExisting: true)]
+    public IActionResult NullReplacement(NamedExampleDto input) => Ok(input);
+
+    public static IDictionary<string, IOpenApiExample?> NullEntries =>
+        new Dictionary<string, IOpenApiExample?> { ["Default"] = null };
+
+    [Submit("shared")]
+    [RequestExample(typeof(NamedExamples))]
+    public IActionResult Shared(NamedExampleDto input) => Ok(input);
+
+    [Submit("exclusive")]
+    [RequestExample(typeof(ExampleMergeController), nameof(ExclusiveExample))]
+    public IActionResult Exclusive(NamedExampleDto input) => Ok(input);
+
+    public static IOpenApiExample ExclusiveExample => OverwriteExamples.Example;
+
     [HttpPost("null-keep")]
     [RequestExample(typeof(NamedExamples), name: null)]
     public IActionResult NullName(NamedExampleDto input) => Ok(input);
@@ -61,3 +84,5 @@ public sealed class ExampleMergeController : ControllerBase
     [RequestExample(typeof(OverwriteExamples), name: "Existing", overwriteExisting: true)]
     public IActionResult Overwrite(NamedExampleDto input) => Ok(input);
 }
+
+public sealed class SubmitAttribute(string template) : HttpPostAttribute(template);

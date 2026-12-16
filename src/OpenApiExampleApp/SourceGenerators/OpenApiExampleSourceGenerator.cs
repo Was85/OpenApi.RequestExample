@@ -131,6 +131,7 @@ namespace OpenApiExampleApp.SourceGenerators
                                 {
                                     foreach (var pair in named)
                                     {
+                                        if (pair.Value is null) continue;
                                         examples ??= mediaType.Examples ??= new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>();
                                         if (attribute.OverwriteExisting || !examples.ContainsKey(pair.Key))
                                             examples[pair.Key] = pair.Value;
@@ -210,28 +211,32 @@ namespace OpenApiExampleApp.SourceGenerators
 
         private static IEnumerable<string> GetVerbs(AttributeData attribute)
         {
-            switch (attribute.AttributeClass?.ToDisplayString())
+            // Match MethodInfo.IsDefined, which also recognizes derived MVC verb attributes.
+            for (var type = attribute.AttributeClass; type != null; type = type.BaseType)
             {
-                case "Microsoft.AspNetCore.Mvc.HttpGetAttribute": yield return "GET"; break;
-                case "Microsoft.AspNetCore.Mvc.HttpPostAttribute": yield return "POST"; break;
-                case "Microsoft.AspNetCore.Mvc.HttpPutAttribute": yield return "PUT"; break;
-                case "Microsoft.AspNetCore.Mvc.HttpDeleteAttribute": yield return "DELETE"; break;
-                case "Microsoft.AspNetCore.Mvc.HttpPatchAttribute": yield return "PATCH"; break;
-                case "Microsoft.AspNetCore.Mvc.HttpHeadAttribute": yield return "HEAD"; break;
-                case "Microsoft.AspNetCore.Mvc.HttpOptionsAttribute": yield return "OPTIONS"; break;
-                case "Microsoft.AspNetCore.Mvc.AcceptVerbsAttribute" when attribute.ConstructorArguments.Length == 1:
-                    var argument = attribute.ConstructorArguments[0];
-                    if (argument.IsNull) yield break;
-                    if (argument.Kind == TypedConstantKind.Array)
-                    {
-                        foreach (var item in argument.Values)
-                            if (item.Value is string method) yield return method.ToUpperInvariant();
-                    }
-                    else if (argument.Value is string verb)
-                    {
-                        yield return verb.ToUpperInvariant();
-                    }
-                    break;
+                switch (type.ToDisplayString())
+                {
+                    case "Microsoft.AspNetCore.Mvc.HttpGetAttribute": yield return "GET"; yield break;
+                    case "Microsoft.AspNetCore.Mvc.HttpPostAttribute": yield return "POST"; yield break;
+                    case "Microsoft.AspNetCore.Mvc.HttpPutAttribute": yield return "PUT"; yield break;
+                    case "Microsoft.AspNetCore.Mvc.HttpDeleteAttribute": yield return "DELETE"; yield break;
+                    case "Microsoft.AspNetCore.Mvc.HttpPatchAttribute": yield return "PATCH"; yield break;
+                    case "Microsoft.AspNetCore.Mvc.HttpHeadAttribute": yield return "HEAD"; yield break;
+                    case "Microsoft.AspNetCore.Mvc.HttpOptionsAttribute": yield return "OPTIONS"; yield break;
+                    case "Microsoft.AspNetCore.Mvc.AcceptVerbsAttribute" when attribute.ConstructorArguments.Length == 1:
+                        var argument = attribute.ConstructorArguments[0];
+                        if (argument.IsNull) yield break;
+                        if (argument.Kind == TypedConstantKind.Array)
+                        {
+                            foreach (var item in argument.Values)
+                                if (item.Value is string method) yield return method.ToUpperInvariant();
+                        }
+                        else if (argument.Value is string verb)
+                        {
+                            yield return verb.ToUpperInvariant();
+                        }
+                        yield break;
+                }
             }
         }
     }
