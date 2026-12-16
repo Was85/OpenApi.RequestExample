@@ -151,6 +151,69 @@ public sealed class DemoApiTests : IAsyncLifetime
                 options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
             });
         }
+        builder.Services.AddOpenApi("turkish", options =>
+        {
+            options.AddDocumentTransformer((document, _, _) =>
+            {
+                var comparer = StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("tr-TR"), true);
+                var examples = new Dictionary<string, IOpenApiExample>(comparer)
+                {
+                    ["Default"] = new OpenApiExample { Summary = "Original" },
+                    ["EXISTING"] = new OpenApiExample { Summary = "Uppercase" }
+                }.AsReadOnly();
+                Assert.True(examples.ContainsKey("DEFAULT"));
+                Assert.False(examples.ContainsKey("Existing"));
+                foreach (var path in new[] { "/examples/keep", "/examples/overwrite" })
+                {
+                    var media = document.Paths[path].Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"];
+                    Assert.NotNull(media);
+                    media.Examples = examples;
+                }
+                return Task.CompletedTask;
+            });
+            options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+        });
+        foreach (var name in new[] { "localpath", "externalpath" })
+        {
+            builder.Services.AddOpenApi(name, options =>
+            {
+                options.AddDocumentTransformer((document, _, _) =>
+                {
+                    var item = document.Paths["/examples/action"];
+                    document.Paths.Remove("/examples/action");
+                    document.Workspace ??= new OpenApiWorkspace();
+                    var owner = name == "localpath" ? document : new OpenApiDocument { Workspace = document.Workspace };
+                    owner.Components ??= new OpenApiComponents();
+                    owner.Components.PathItems ??= new Dictionary<string, IOpenApiPathItem>();
+                    owner.Components.PathItems["Shared"] = item;
+                    if (name == "externalpath")
+                    {
+                        owner.RegisterComponents();
+                        document.Workspace.AddDocumentId("paths.json", owner.BaseUri);
+                        var link = new OpenApiPathItemReference("Shared", document, "paths.json");
+                        Assert.Same(item, link.Target);
+                        document.Paths["/rewritten"] = link;
+                    }
+                    else
+                    {
+                        owner.Components.PathItems["Alias"] = new OpenApiPathItemReference("Shared", document);
+                        document.Paths["/rewritten"] = new OpenApiPathItemReference("Alias", document);
+                    }
+                    return Task.CompletedTask;
+                });
+                options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+                options.AddDocumentTransformer((document, _, _) =>
+                {
+                    if (name == "externalpath")
+                    {
+                        var media = document.Paths["/rewritten"].Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"];
+                        Assert.NotNull(media);
+                        Assert.False(media.Examples?.ContainsKey("Default") == true);
+                    }
+                    return Task.CompletedTask;
+                });
+            });
+        }
         builder.Services.AddOpenApi("external", options =>
         {
             options.AddDocumentTransformer((document, _, _) =>
@@ -322,6 +385,36 @@ public sealed class DemoApiTests : IAsyncLifetime
     {
         _client.Dispose();
         await _app.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task OpenApi_WrappedTurkishKeys_PreserveDistinctExamples()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/turkish.json");
+        foreach (var (path, summary) in new[] { ("/examples/keep", "Second keep provider"), ("/examples/overwrite", "Second overwrite provider") })
+        {
+            var examples = document.GetProperty("paths").GetProperty(path).GetProperty("post")
+                .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
+            Assert.Equal("Uppercase", examples.GetProperty("EXISTING").GetProperty("summary").GetString());
+            Assert.Equal(summary, examples.GetProperty("Existing").GetProperty("summary").GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData("localpath")]
+    [InlineData("externalpath")]
+    public async Task OpenApi_ReferencedPath_OnlyChangesOwnedOperations(string name)
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>($"/openapi/{name}.json");
+        var path = document.GetProperty("paths").GetProperty("/rewritten");
+        if (name == "externalpath")
+            Assert.Equal("paths.json#/components/pathItems/Shared", path.GetProperty("$ref").GetString());
+        else
+        {
+            var media = document.GetProperty("components").GetProperty("pathItems").GetProperty("Shared").GetProperty("post")
+                .GetProperty("requestBody").GetProperty("content").GetProperty("application/json");
+            Assert.True(media.GetProperty("examples").TryGetProperty("Default", out _));
+        }
     }
 
     [Fact]

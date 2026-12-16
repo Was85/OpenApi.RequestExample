@@ -116,7 +116,7 @@ namespace OpenApiExampleApp.SourceGenerators
                         // Paths can be normalized or rewritten. Match the document's own operations by MVC identity.
                         foreach (var item in document.Paths.Values)
                         {
-                            if (item.Operations is not { } operations) continue;
+                            if (ResolvePath(item, document)?.Operations is not { } operations) continue;
                             foreach (var pair in operations)
                             {
                                 var operation = pair.Value;
@@ -139,7 +139,7 @@ namespace OpenApiExampleApp.SourceGenerators
                                 if (examples is null) continue;
 
                                 // Request body references can resolve to the same component on several operations.
-                                var localContent = CopyMap(content);
+                                var localContent = CopyMap(content, out _, isContent: true);
                                 localContent[jsonKey] = new global::Microsoft.OpenApi.OpenApiMediaType
                                 {
                                     Schema = mediaType.Schema,
@@ -157,6 +157,23 @@ namespace OpenApiExampleApp.SourceGenerators
                             }
                         }
                         return global::System.Threading.Tasks.Task.CompletedTask;
+                    }
+
+                    private static global::Microsoft.OpenApi.IOpenApiPathItem? ResolvePath(
+                        global::Microsoft.OpenApi.IOpenApiPathItem item, global::Microsoft.OpenApi.OpenApiDocument document)
+                    {
+                        global::System.Collections.Generic.HashSet<string>? visited = null;
+                        while (item is global::Microsoft.OpenApi.OpenApiPathItemReference reference)
+                        {
+                            visited ??= new global::System.Collections.Generic.HashSet<string>(global::System.StringComparer.Ordinal);
+                            var link = reference.Reference;
+                            if (link.IsExternal || (link.HostDocument is { } host && host != document) ||
+                                link.Id is not string id || !visited.Add(id) ||
+                                document.Components?.PathItems is not { } paths || !paths.TryGetValue(id, out var target))
+                                return null;
+                            item = target;
+                        }
+                        return item;
                     }
 
                     private static global::Microsoft.OpenApi.IOpenApiRequestBody? ResolveBody(
@@ -185,9 +202,30 @@ namespace OpenApiExampleApp.SourceGenerators
                         // MVC endpoint metadata also contains controller attributes. Only actions register providers.
                         global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>? examples = null;
                         var changed = false;
+                        var hiddenComparer = false;
+                        global::System.Collections.Generic.Dictionary<string, string>? renamed = null;
                         void Merge(string name, global::Microsoft.OpenApi.IOpenApiExample value, bool overwrite)
                         {
-                            examples ??= CopyMap(mediaType.Examples);
+                            examples ??= CopyMap(mediaType.Examples, out hiddenComparer);
+                            if (hiddenComparer && mediaType.Examples is { } original && original.TryGetValue(name, out var prior))
+                            {
+                                if (!overwrite) return;
+                                // The original lookup decides equality. Recover its stored spelling before renaming.
+                                string? stored = null;
+                                foreach (var entry in original)
+                                {
+                                    if (!object.ReferenceEquals(entry.Value, prior)) continue;
+                                    stored ??= entry.Key;
+                                    if (entry.Key == name) { stored = name; break; }
+                                    if (string.Equals(entry.Key, name, global::System.StringComparison.OrdinalIgnoreCase)) stored = entry.Key;
+                                }
+                                if (stored is not null)
+                                {
+                                    renamed ??= new global::System.Collections.Generic.Dictionary<string, string>();
+                                    examples.Remove(renamed.TryGetValue(stored, out var previous) ? previous : stored);
+                                    renamed[stored] = name;
+                                }
+                            }
                             // Reinsert to use the provider's spelling even for case-insensitive maps.
                             if (overwrite) examples.Remove(name);
                             else if (examples.ContainsKey(name)) return;
@@ -217,7 +255,7 @@ namespace OpenApiExampleApp.SourceGenerators
 
                         // Reserve a unique key only after every provider has claimed its names.
                         if (examples is null || mediaType.Example is not { } existing) return changed ? examples : null;
-                        var key = FindAvailableKey(examples);
+                        var key = FindAvailableKey(examples, hiddenComparer ? mediaType.Examples : null);
                         if (key is null)
                         {
                             // A prefix comparer can consider every suffix equal. JSON keys are ordinal.
@@ -229,21 +267,23 @@ namespace OpenApiExampleApp.SourceGenerators
                         return examples;
                     }
 
-                    private static string? FindAvailableKey(global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> examples)
+                    private static string? FindAvailableKey(global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> examples,
+                        global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>? original = null)
                     {
                         // N + 1 distinct names guarantee a free key under ordinal comparison.
                         for (long index = 0; index <= examples.Count; index++)
                         {
                             var key = index == 0 ? "Existing" : "Existing" + (index + 1);
-                            if (!examples.ContainsKey(key)) return key;
+                            if (!examples.ContainsKey(key) && original?.ContainsKey(key) != true) return key;
                         }
                         return null;
                     }
 
                     // Earlier transformers may share a dictionary across operations or supply a read-only view.
                     private static global::System.Collections.Generic.IDictionary<string, T> CopyMap<T>(
-                        global::System.Collections.Generic.IDictionary<string, T>? source)
+                        global::System.Collections.Generic.IDictionary<string, T>? source, out bool hiddenComparer, bool isContent = false)
                     {
+                        hiddenComparer = false;
                         if (source is null) return new global::System.Collections.Generic.Dictionary<string, T>();
                         var order = source switch
                         {
@@ -265,7 +305,9 @@ namespace OpenApiExampleApp.SourceGenerators
                         if (equality is not null)
                             return new global::System.Collections.Generic.Dictionary<string, T>(source, equality);
 
-                        // Read-only wrappers hide their comparer. Check an alternate spelling against
+                        hiddenComparer = true;
+                        if (!isContent) return new global::System.Collections.Generic.Dictionary<string, T>(source, global::System.StringComparer.Ordinal);
+                        // Read-only content wrappers hide their comparer. Check an alternate spelling against
                         // the original map, but never combine keys that the original stored separately.
                         var copy = new global::System.Collections.Generic.Dictionary<string, T>(source.Count, global::System.StringComparer.OrdinalIgnoreCase);
                         var ignoresCase = false;
