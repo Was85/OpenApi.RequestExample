@@ -7,6 +7,54 @@ namespace OpenApiExampleApp.Tests;
 public class OpenApiExampleSourceGeneratorTests
 {
     [Fact]
+    public void Generator_ReferencedTransformer_CompilesWithTypeConflictsAsErrors()
+    {
+        var compilation = CreateCompilation("public class Consumer { }")
+            .AddReferences(MetadataReference.CreateFromFile(typeof(DemoApi.Controllers.BasicController).Assembly.Location));
+        compilation = compilation.WithOptions(compilation.Options.WithSpecificDiagnosticOptions(
+            compilation.Options.SpecificDiagnosticOptions.SetItem("CS0436", ReportDiagnostic.Error)));
+        var driver = CSharpGeneratorDriver.Create(new OpenApiExampleSourceGenerator());
+        var result = driver.RunGenerators(compilation).GetRunResult();
+        Assert.Empty(result.Diagnostics);
+        AssertCompiles(compilation, result);
+    }
+
+    [Theory]
+    [InlineData("Exclusive")]
+    [InlineData("Missing")]
+    public void Generator_DerivedHttpPost_ValidatesAndRegistersProvider(string property)
+    {
+        var source = $$"""
+            using Microsoft.AspNetCore.Mvc;
+            using Microsoft.OpenApi;
+            using OpenApiExampleApp.Attributes;
+            public sealed class SubmitAttribute : HttpPostAttribute { }
+            public static class Samples
+            {
+                public static IOpenApiExample Exclusive => new OpenApiExample();
+            }
+            public class SampleController : ControllerBase
+            {
+                [Submit, RequestExample(typeof(Samples), "{{property}}")]
+                public IActionResult Post() => Ok();
+            }
+            """;
+
+        var (compilation, driver) = CreateCompilationAndDriver(source);
+        var result = driver.GetRunResult();
+        if (property == "Missing")
+        {
+            Assert.Equal("GEN001", Assert.Single(result.Diagnostics).Id);
+        }
+        else
+        {
+            Assert.Empty(result.Diagnostics);
+            Assert.Contains("return global::Samples.@Exclusive;", Assert.Single(result.GeneratedTrees).ToString());
+        }
+        AssertCompiles(compilation, result);
+    }
+
+    [Fact]
     public void Generator_MultipleProviders_EmitsDirectAccessForEachProperty()
     {
         const string source = """

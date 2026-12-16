@@ -103,7 +103,7 @@ namespace OpenApiExampleApp.SourceGenerators
                     {
                         // API Explorer includes controllers from every application part. This generator
                         // only discovers attributes on methods declared in its own compilation.
-                        var compilationAssembly = typeof(GeneratedOpenApiDocumentTransformer).Assembly;
+                        var compilationAssembly = global::System.Reflection.Assembly.GetExecutingAssembly();
                         foreach (var group in context.DescriptionGroups)
                         foreach (var description in group.Items)
                         {
@@ -201,7 +201,7 @@ namespace OpenApiExampleApp.SourceGenerators
                         var getter = type.GetProperty(name, flags)?.GetMethod;
                         if (getter is null || getter.IsAbstract || getter.GetParameters().Length != 0) return null;
                         if (!getter.IsPublic && !((getter.IsAssembly || getter.IsFamilyOrAssembly) &&
-                            type.Assembly == typeof(GeneratedOpenApiDocumentTransformer).Assembly)) return null;
+                            type.Assembly == global::System.Reflection.Assembly.GetExecutingAssembly())) return null;
                         return getter.Invoke(null, null);
                     }
                 }
