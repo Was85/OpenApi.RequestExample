@@ -151,6 +151,43 @@ public sealed class DemoApiTests : IAsyncLifetime
                 options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
             });
         }
+        builder.Services.AddOpenApi("ambiguous", options =>
+        {
+            options.AddDocumentTransformer((document, _, _) =>
+            {
+                var media = document.Paths["/examples/overwrite"].Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"];
+                Assert.NotNull(media);
+                var shared = new OpenApiExample { Summary = "Original" };
+                var prefix = Comparer<string>.Create((left, right) => string.CompareOrdinal(left, 0, right, 0, 8));
+                media.Examples = new SortedDictionary<string, IOpenApiExample>(prefix)
+                {
+                    ["Auxiliary"] = shared,
+                    ["Existing1"] = shared
+                }.AsReadOnly();
+                return Task.CompletedTask;
+            });
+            options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+        });
+        builder.Services.AddOpenApi("aliases", options =>
+        {
+            options.AddDocumentTransformer((document, _, _) =>
+            {
+                var item = document.Paths["/examples/dictionary-keep"];
+                var media = item.Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"];
+                Assert.NotNull(media);
+                media.Examples = new Dictionary<string, IOpenApiExample>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["sunnyexample"] = new OpenApiExample { Summary = "Original" }
+                }.AsReadOnly();
+                document.Components ??= new OpenApiComponents();
+                document.Components.PathItems ??= new Dictionary<string, IOpenApiPathItem>();
+                document.Components.PathItems["Shared"] = item;
+                document.Paths["/examples/dictionary-keep"] = new OpenApiPathItemReference("Shared", document);
+                document.Paths["/other"] = new OpenApiPathItemReference("Shared", document);
+                return Task.CompletedTask;
+            });
+            options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+        });
         builder.Services.AddOpenApi("turkish", options =>
         {
             options.AddDocumentTransformer((document, _, _) =>
@@ -385,6 +422,29 @@ public sealed class DemoApiTests : IAsyncLifetime
     {
         _client.Dispose();
         await _app.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task OpenApi_AmbiguousWrappedOverwrite_LeavesSharedValuesIntact()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/ambiguous.json");
+        var examples = document.GetProperty("paths").GetProperty("/examples/overwrite").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
+        Assert.Equal("Original", examples.GetProperty("Auxiliary").GetProperty("summary").GetString());
+        Assert.Equal("Original", examples.GetProperty("Existing1").GetProperty("summary").GetString());
+        Assert.False(examples.TryGetProperty("Existing", out _));
+        Assert.True(examples.TryGetProperty("Default", out _));
+    }
+
+    [Fact]
+    public async Task OpenApi_Aliases_MergeTheSharedOperationOnce()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/aliases.json");
+        var examples = document.GetProperty("components").GetProperty("pathItems").GetProperty("Shared").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
+        Assert.Equal(2, examples.EnumerateObject().Count());
+        Assert.Equal("Original", examples.GetProperty("sunnyexample").GetProperty("summary").GetString());
+        Assert.True(examples.TryGetProperty("RainyExample", out _));
     }
 
     [Fact]

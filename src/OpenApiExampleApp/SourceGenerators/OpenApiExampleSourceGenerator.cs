@@ -114,6 +114,8 @@ namespace OpenApiExampleApp.SourceGenerators
                         }
 
                         // Paths can be normalized or rewritten. Match the document's own operations by MVC identity.
+                        var processed = new global::System.Collections.Generic.HashSet<global::Microsoft.OpenApi.OpenApiOperation>(
+                            global::System.Collections.Generic.ReferenceEqualityComparer.Instance);
                         foreach (var item in document.Paths.Values)
                         {
                             if (ResolvePath(item, document)?.Operations is not { } operations) continue;
@@ -133,7 +135,7 @@ namespace OpenApiExampleApp.SourceGenerators
                                     jsonKey = key;
                                     if (key == "application/json") break;
                                 }
-                                if (jsonKey is null) continue;
+                                if (jsonKey is null || !processed.Add(operation)) continue;
                                 var mediaType = content[jsonKey];
                                 var examples = GetMergedExamples(method, mediaType);
                                 if (examples is null) continue;
@@ -210,21 +212,11 @@ namespace OpenApiExampleApp.SourceGenerators
                             if (hiddenComparer && mediaType.Examples is { } original && original.TryGetValue(name, out var prior))
                             {
                                 if (!overwrite) return;
-                                // The original lookup decides equality. Recover its stored spelling before renaming.
-                                string? stored = null;
-                                foreach (var entry in original)
-                                {
-                                    if (!object.ReferenceEquals(entry.Value, prior)) continue;
-                                    stored ??= entry.Key;
-                                    if (entry.Key == name) { stored = name; break; }
-                                    if (string.Equals(entry.Key, name, global::System.StringComparison.OrdinalIgnoreCase)) stored = entry.Key;
-                                }
-                                if (stored is not null)
-                                {
-                                    renamed ??= new global::System.Collections.Generic.Dictionary<string, string>();
-                                    examples.Remove(renamed.TryGetValue(stored, out var previous) ? previous : stored);
-                                    renamed[stored] = name;
-                                }
+                                var stored = FindStoredKey(original, name, prior);
+                                if (stored is null) return;
+                                renamed ??= new global::System.Collections.Generic.Dictionary<string, string>();
+                                examples.Remove(renamed.TryGetValue(stored, out var previous) ? previous : stored);
+                                renamed[stored] = name;
                             }
                             // Reinsert to use the provider's spelling even for case-insensitive maps.
                             if (overwrite) examples.Remove(name);
@@ -265,6 +257,22 @@ namespace OpenApiExampleApp.SourceGenerators
                         }
                         examples.Add(key, new global::Microsoft.OpenApi.OpenApiExample { Value = existing });
                         return examples;
+                    }
+
+                    private static string? FindStoredKey(global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> original,
+                        string name, global::Microsoft.OpenApi.IOpenApiExample? prior)
+                    {
+                        // An opaque comparer may match several spellings. Never guess between keys sharing a value.
+                        string? candidate = null;
+                        var matches = 0;
+                        foreach (var entry in original)
+                        {
+                            if (entry.Key == name) return name;
+                            if (!object.ReferenceEquals(entry.Value, prior)) continue;
+                            matches++;
+                            candidate = entry.Key;
+                        }
+                        return matches == 1 ? candidate : null;
                     }
 
                     private static string? FindAvailableKey(global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> examples,
