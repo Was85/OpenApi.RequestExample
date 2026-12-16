@@ -45,6 +45,7 @@ public sealed class GeneratedControllerTests
                 public IEnumerator<Entry> GetEnumerator() => entries.GetEnumerator();
                 System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
             }
+            public static class Counter { public static int Reads { get; set; } }
             public {{kind}} Providers
             {
                 public static ExampleMap? Named => new ExampleMap(new Dictionary<string, IOpenApiExample>
@@ -52,7 +53,14 @@ public sealed class GeneratedControllerTests
                     ["nullable"] = new OpenApiExample { Summary = "Boxed" }
                 });
                 public static IOpenApiExample Shared => new OpenApiExample { Summary = "Shared" };
-                public static IOpenApiExample Exclusive => new OpenApiExample { Summary = "Exclusive" };
+                public static IOpenApiExample Exclusive
+                {
+                    get
+                    {
+                        Counter.Reads++;
+                        return new OpenApiExample { Summary = "Exclusive" };
+                    }
+                }
                 private static IOpenApiExample _example = new OpenApiExample { Summary = "By reference" };
                 public static ref readonly IOpenApiExample ReadOnly => ref _example;
                 public static ref IOpenApiExample Writable => ref _example;
@@ -92,7 +100,27 @@ public sealed class GeneratedControllerTests
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddControllers().ConfigureApplicationPartManager(parts => parts.ApplicationParts.Clear())
             .AddApplicationPart(assembly);
-        builder.Services.AddOpenApi(options => options.AddDocumentTransformer(transformer));
+        builder.Services.AddOpenApi(options =>
+        {
+            options.AddDocumentTransformer((document, _, _) =>
+            {
+                document.Paths["/alias"] = document.Paths["/generated"];
+                var media = document.Paths["/generated"].Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"];
+                Assert.NotNull(media);
+                media.Examples = new Dictionary<string, Microsoft.OpenApi.IOpenApiExample>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Default"] = new Microsoft.OpenApi.OpenApiExample { Summary = "Original" }
+                }.AsReadOnly();
+                return Task.CompletedTask;
+            });
+            options.AddDocumentTransformer(transformer);
+            options.AddDocumentTransformer((_, _, _) =>
+            {
+                Assert.Equal(1, assembly.GetType("Counter")?.GetProperty("Reads")?.GetValue(null));
+                return Task.CompletedTask;
+            });
+            options.AddDocumentTransformer(transformer);
+        });
         await using var app = builder.Build();
         app.MapControllers();
         app.MapOpenApi();
@@ -101,6 +129,8 @@ public sealed class GeneratedControllerTests
         Assert.Contains(actions, action => action.DisplayName?.Contains("GeneratedController") == true);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        Assert.True(document.GetProperty("paths").TryGetProperty("/alias", out _));
+        Assert.Equal(2, assembly.GetType("Counter")?.GetProperty("Reads")?.GetValue(null));
         if (includeLocalAction)
         {
             var localExamples = document.GetProperty("paths").GetProperty("/local").GetProperty("post")
@@ -112,6 +142,8 @@ public sealed class GeneratedControllerTests
         var media = path.GetProperty("post").GetProperty("requestBody").GetProperty("content").GetProperty("application/json");
         Assert.True(media.TryGetProperty("examples", out var examples), document.ToString());
         Assert.Equal("Shared", examples.GetProperty("first").GetProperty("summary").GetString());
+        Assert.False(examples.TryGetProperty("Default", out _));
+        Assert.Equal("By reference", examples.GetProperty("default").GetProperty("summary").GetString());
         Assert.Equal("Exclusive", examples.GetProperty("second").GetProperty("summary").GetString());
         Assert.Equal("By reference", examples.GetProperty("readonly").GetProperty("summary").GetString());
         Assert.Equal("By reference", examples.GetProperty("writable").GetProperty("summary").GetString());
@@ -131,6 +163,8 @@ public sealed class GeneratedControllerTests
                     {
                         [HttpPost("/generated")]
                         [RequestExample(typeof(Providers), "Shared", "first")]
+                        [RequestExample(typeof(Providers), "Shared", "Default")]
+                        [RequestExample(typeof(Providers), "ReadOnly", "default", true)]
                         [RequestExample(typeof(Providers), "Exclusive", "second")]
                         [RequestExample(typeof(Providers), "ReadOnly", "readonly")]
                         [RequestExample(typeof(Providers), "Writable", "writable")]

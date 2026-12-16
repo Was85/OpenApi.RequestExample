@@ -359,8 +359,8 @@ namespace TestNamespace
         // Assert
         Assert.Empty(runResult.Diagnostics);
         var transformer = Assert.Single(runResult.GeneratedTrees).ToString();
-        Assert.Contains("examples ??= CopyMap(mediaType.Examples, out hiddenComparer)", transformer);
-        Assert.Contains("Examples = examples", transformer);
+        Assert.Contains("examples ??= CopyMap(mediaType.Examples)", transformer);
+        Assert.Contains("merged.Examples = examples", transformer);
         AssertCompiles(compilation, runResult);
     }
 

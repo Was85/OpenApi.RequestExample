@@ -151,7 +151,8 @@ public sealed class DemoApiTests : IAsyncLifetime
                 options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
             });
         }
-        builder.Services.AddOpenApi("ambiguous", options =>
+        foreach (var name in new[] { "ambiguous", "cleared", "exact" })
+        builder.Services.AddOpenApi(name, options =>
         {
             options.AddDocumentTransformer((document, _, _) =>
             {
@@ -167,8 +168,24 @@ public sealed class DemoApiTests : IAsyncLifetime
                 return Task.CompletedTask;
             });
             options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+            if (name != "ambiguous")
+            {
+                options.AddDocumentTransformer((document, _, _) =>
+                {
+                    var media = document.Paths["/examples/overwrite"].Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"];
+                    Assert.NotNull(media?.Examples);
+                    if (name == "cleared") media.Examples.Clear();
+                    else
+                    {
+                        Assert.True(media.Examples.Remove("Existing1"));
+                        media.Examples.Add("Existing", new OpenApiExample { Summary = "Exact" });
+                    }
+                    return Task.CompletedTask;
+                });
+                options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+            }
         });
-        foreach (var registration in new[] { "aliases", "repeated", "clear", "replace", "edit" })
+        foreach (var registration in new[] { "aliases", "repeated", "clear", "replace", "edit", "mutate", "unrelated", "backing" })
         builder.Services.AddOpenApi(registration, options =>
         {
             options.AddDocumentTransformer((document, _, _) =>
@@ -176,10 +193,14 @@ public sealed class DemoApiTests : IAsyncLifetime
                 var item = document.Paths["/examples/dictionary-keep"];
                 var media = item.Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"];
                 Assert.NotNull(media);
-                media.Examples = new Dictionary<string, IOpenApiExample>(StringComparer.OrdinalIgnoreCase)
+                var backing = new Dictionary<string, IOpenApiExample>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["sunnyexample"] = new OpenApiExample { Summary = "Original" }
-                }.AsReadOnly();
+                };
+                media.Examples = backing.AsReadOnly();
+                var plain = document.Paths["/examples/plain"].Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"];
+                Assert.NotNull(plain);
+                plain.Examples = backing;
                 document.Components ??= new OpenApiComponents();
                 document.Components.PathItems ??= new Dictionary<string, IOpenApiPathItem>();
                 document.Components.PathItems["Shared"] = item;
@@ -188,7 +209,28 @@ public sealed class DemoApiTests : IAsyncLifetime
                 return Task.CompletedTask;
             });
             options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
-            if (registration is "clear" or "replace" or "edit")
+            if (registration == "backing")
+            {
+                options.AddDocumentTransformer((document, _, _) =>
+                {
+                    var plain = document.Paths["/examples/plain"].Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"];
+                    Assert.NotNull(plain?.Examples);
+                    plain.Examples.Clear();
+                    return Task.CompletedTask;
+                });
+            }
+            if (registration == "unrelated")
+            {
+                options.AddDocumentTransformer((document, _, _) =>
+                {
+                    var media = document.Components?.PathItems?["Shared"].Operations?[HttpMethod.Post]
+                        .RequestBody?.Content?["application/json"];
+                    Assert.NotNull(media?.Examples);
+                    media.Examples.Add("Other", new OpenApiExample { Summary = "Other" });
+                    return Task.CompletedTask;
+                });
+            }
+            if (registration is "clear" or "replace" or "edit" or "mutate")
             {
                 options.AddDocumentTransformer((document, _, _) =>
                 {
@@ -199,12 +241,42 @@ public sealed class DemoApiTests : IAsyncLifetime
                     Assert.True(media.Examples.ContainsKey("SunnyExample"));
                     if (registration == "clear") media.Examples.Clear();
                     else if (registration == "replace") media.Examples = new Dictionary<string, IOpenApiExample>();
+                    else if (registration == "mutate")
+                    {
+                        var current = Assert.IsType<OpenApiExample>(media.Examples["SunnyExample"]);
+                        Assert.IsType<JsonObject>(current.Value)["Summary"] = "Edited";
+                    }
                     else media.Examples["SunnyExample"] = new OpenApiExample { Summary = "Replaced" };
+                    return Task.CompletedTask;
+                });
+            }
+            if (registration == "repeated")
+            {
+                options.AddDocumentTransformer((document, _, _) =>
+                {
+                    var media = document.Paths["/examples/null-overwrite"].Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"];
+                    Assert.NotNull(media);
+                    media.Examples = new Dictionary<string, IOpenApiExample>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["default"] = new OpenApiExample { Summary = "Original" }
+                    }.AsReadOnly();
                     return Task.CompletedTask;
                 });
             }
             if (registration != "aliases")
                 options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+            if (registration == "repeated")
+            {
+                options.AddDocumentTransformer((document, _, _) =>
+                {
+                    var examples = document.Paths["/examples/null-overwrite"].Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"].Examples;
+                    Assert.NotNull(examples);
+                    Assert.True(examples.Remove("Default"));
+                    examples.Add("default", new OpenApiExample { Summary = "Restored" });
+                    return Task.CompletedTask;
+                });
+                options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+            }
         });
         builder.Services.AddOpenApi("turkish", options =>
         {
@@ -228,7 +300,7 @@ public sealed class DemoApiTests : IAsyncLifetime
             });
             options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
         });
-        foreach (var name in new[] { "localpath", "externalpath" })
+        foreach (var name in new[] { "localpath", "externalpath", "pointerpath" })
         {
             builder.Services.AddOpenApi(name, options =>
             {
@@ -237,7 +309,7 @@ public sealed class DemoApiTests : IAsyncLifetime
                     var item = document.Paths["/examples/action"];
                     document.Paths.Remove("/examples/action");
                     document.Workspace ??= new OpenApiWorkspace();
-                    var owner = name == "localpath" ? document : new OpenApiDocument { Workspace = document.Workspace };
+                    var owner = name != "externalpath" ? document : new OpenApiDocument { Workspace = document.Workspace };
                     owner.Components ??= new OpenApiComponents();
                     owner.Components.PathItems ??= new Dictionary<string, IOpenApiPathItem>();
                     owner.Components.PathItems["Shared"] = item;
@@ -252,7 +324,7 @@ public sealed class DemoApiTests : IAsyncLifetime
                     else
                     {
                         owner.Components.PathItems["Alias"] = new OpenApiPathItemReference("Shared", document);
-                        document.Paths["/rewritten"] = new OpenApiPathItemReference("Alias", document);
+                        document.Paths["/rewritten"] = new OpenApiPathItemReference(name == "pointerpath" ? "#/components/pathItems/Alias" : "Alias", document);
                     }
                     return Task.CompletedTask;
                 });
@@ -307,6 +379,20 @@ public sealed class DemoApiTests : IAsyncLifetime
             });
             options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
         });
+        builder.Services.AddOpenApi("custom", options =>
+        {
+            options.AddDocumentTransformer((document, _, _) =>
+            {
+                var operation = document.Paths["/examples/action"].Operations?[HttpMethod.Post];
+                Assert.NotNull(operation);
+                operation.RequestBody = new CustomBody
+                {
+                    Content = new Dictionary<string, OpenApiMediaType> { ["application/json"] = new CustomMedia() }
+                };
+                return Task.CompletedTask;
+            });
+            options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+        });
         builder.Services.AddOpenApi("component", options =>
         {
             options.AddDocumentTransformer((document, _, _) =>
@@ -320,6 +406,11 @@ public sealed class DemoApiTests : IAsyncLifetime
                     }
                 };
                 var media = new OpenApiMediaType { Schema = schema, Example = new JsonObject { ["source"] = "component" } };
+                media.Examples = new Dictionary<string, IOpenApiExample>
+                {
+                    ["Named"] = new OpenApiExample { Summary = "Shared", Value = new JsonObject { ["source"] = "component" } }
+                };
+                media.Examples.Add("Custom", new CustomExample { Summary = "Raw" });
                 var body = new OpenApiRequestBody
                 {
                     Description = "Shared request",
@@ -348,10 +439,14 @@ public sealed class DemoApiTests : IAsyncLifetime
                 var content = document.Paths["/examples/action"].Operations?[HttpMethod.Post].RequestBody?.Content;
                 Assert.NotNull(content);
                 Assert.True(content["application/json"].Examples?.ContainsKey("Default"));
+                var existing = Assert.IsType<OpenApiExample>(content["application/json"].Examples?["Existing"]);
+                Assert.IsType<JsonObject>(existing.Value)["source"] = "operation";
+                var named = Assert.IsType<OpenApiExample>(content["application/json"].Examples?["Named"]);
+                Assert.IsType<JsonObject>(named.Value)["source"] = "operation";
                 return Task.CompletedTask;
             });
         });
-        foreach (var name in new[] { "unregistered", "replaced", "collision", "chain" })
+        foreach (var name in new[] { "unregistered", "replaced", "collision", "chain", "pointerbody" })
         {
             builder.Services.AddOpenApi(name, options =>
             {
@@ -382,7 +477,7 @@ public sealed class DemoApiTests : IAsyncLifetime
                     bodies["Current"] = current;
                     var operation = document.Paths["/examples/action"].Operations?[HttpMethod.Post];
                     Assert.NotNull(operation);
-                    var reference = new OpenApiRequestBodyReference("Current", document);
+                    var reference = new OpenApiRequestBodyReference(name == "pointerbody" ? "#/components/requestBodies/Current" : "Current", document);
                     if (name == "chain")
                     {
                         reference.Description = "Override";
@@ -442,6 +537,58 @@ public sealed class DemoApiTests : IAsyncLifetime
         await _app.DisposeAsync();
     }
 
+    private sealed class CustomBody : OpenApiRequestBody
+    {
+        public override void SerializeAsV31(IOpenApiWriter writer) =>
+            new OpenApiRequestBody { Description = "Custom", Content = Content }.SerializeAsV31(writer);
+    }
+
+    private sealed class CustomMedia : OpenApiMediaType
+    {
+        public override void SerializeAsV31(IOpenApiWriter writer) =>
+            new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.String }, Examples = Examples }.SerializeAsV31(writer);
+    }
+
+    [Fact]
+    public async Task OpenApi_CustomBodyAndMedia_PreserveSerializers()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/custom.json");
+        var body = document.GetProperty("paths").GetProperty("/examples/action").GetProperty("post").GetProperty("requestBody");
+        Assert.Equal("Custom", body.GetProperty("description").GetString());
+        var media = body.GetProperty("content").GetProperty("application/json");
+        Assert.Equal("string", media.GetProperty("schema").GetProperty("type").GetString());
+        Assert.True(media.GetProperty("examples").TryGetProperty("Default", out _));
+    }
+
+    private sealed class CustomExample : OpenApiExample
+    {
+        public override void SerializeAsV31(IOpenApiWriter writer) =>
+            new OpenApiExample { Summary = "Serialized" }.SerializeAsV31(writer);
+    }
+
+    [Fact]
+    public async Task OpenApi_InlineCustomExample_PreservesSerializer()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/component.json");
+        var examples = document.GetProperty("paths").GetProperty("/examples/action").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("Application/Json").GetProperty("examples");
+        Assert.Equal("Serialized", examples.GetProperty("Custom").GetProperty("summary").GetString());
+    }
+
+    [Theory]
+    [InlineData("cleared")]
+    [InlineData("exact")]
+    public async Task OpenApi_ClearedWrappedMap_DiscardsObsoleteCollisions(string name)
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>($"/openapi/{name}.json");
+        var examples = document.GetProperty("paths").GetProperty("/examples/overwrite").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
+        Assert.Equal(name == "exact" ? 3 : 2, examples.EnumerateObject().Count());
+        if (name == "exact") Assert.Equal("Original", examples.GetProperty("Auxiliary").GetProperty("summary").GetString());
+        Assert.True(examples.TryGetProperty("Default", out _));
+        Assert.Equal("Second overwrite provider", examples.GetProperty("Existing").GetProperty("summary").GetString());
+    }
+
     [Fact]
     public async Task OpenApi_AmbiguousWrappedOverwrite_LeavesSharedValuesIntact()
     {
@@ -458,6 +605,7 @@ public sealed class DemoApiTests : IAsyncLifetime
     [InlineData("clear")]
     [InlineData("replace")]
     [InlineData("edit")]
+    [InlineData("mutate")]
     public async Task OpenApi_InterveningChange_ReappliesProviders(string registration)
     {
         var document = await _client.GetFromJsonAsync<JsonElement>($"/openapi/{registration}.json");
@@ -467,15 +615,29 @@ public sealed class DemoApiTests : IAsyncLifetime
         Assert.True(examples.TryGetProperty("RainyExample", out _));
     }
 
+    [Fact]
+    public async Task OpenApi_RestoredOriginalKey_OverwritesOnlyOnce()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/repeated.json");
+        var examples = document.GetProperty("paths").GetProperty("/examples/null-overwrite").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
+        Assert.Equal("Default", Assert.Single(examples.EnumerateObject()).Name);
+        Assert.Equal("Cloudy", examples.GetProperty("Default").GetProperty("value").GetProperty("Summary").GetString());
+    }
+
     [Theory]
     [InlineData("aliases")]
     [InlineData("repeated")]
+    [InlineData("unrelated")]
+    [InlineData("backing")]
     public async Task OpenApi_Aliases_MergeTheSharedOperationOnce(string registration)
     {
         var document = await _client.GetFromJsonAsync<JsonElement>($"/openapi/{registration}.json");
         var examples = document.GetProperty("components").GetProperty("pathItems").GetProperty("Shared").GetProperty("post")
             .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
-        Assert.Equal(2, examples.EnumerateObject().Count());
+        Assert.Equal(registration == "unrelated" ? 3 : 2, examples.EnumerateObject().Count());
+        Assert.Equal(registration == "unrelated", examples.TryGetProperty("Other", out _));
+        Assert.False(examples.TryGetProperty("SunnyExample", out _));
         Assert.Equal("Original", examples.GetProperty("sunnyexample").GetProperty("summary").GetString());
         Assert.True(examples.TryGetProperty("RainyExample", out _));
     }
@@ -495,6 +657,7 @@ public sealed class DemoApiTests : IAsyncLifetime
 
     [Theory]
     [InlineData("localpath")]
+    [InlineData("pointerpath")]
     [InlineData("externalpath")]
     public async Task OpenApi_ReferencedPath_OnlyChangesOwnedOperations(string name)
     {
@@ -522,6 +685,7 @@ public sealed class DemoApiTests : IAsyncLifetime
 
     [Theory]
     [InlineData("unregistered", "Current")]
+    [InlineData("pointerbody", "Current")]
     [InlineData("replaced", "Current")]
     [InlineData("chain", "Override")]
     public async Task OpenApi_LocalBody_UsesCurrentComponent(string name, string description)
@@ -563,7 +727,9 @@ public sealed class DemoApiTests : IAsyncLifetime
         Assert.Equal("#/components/requestBodies/Shared", plain.GetProperty("$ref").GetString());
         var shared = document.GetProperty("components").GetProperty("requestBodies").GetProperty("Shared")
             .GetProperty("content").GetProperty("Application/Json");
-        Assert.False(shared.TryGetProperty("examples", out _));
+        var original = shared.GetProperty("examples");
+        Assert.Equal(2, original.EnumerateObject().Count());
+        Assert.Equal("component", original.GetProperty("Named").GetProperty("value").GetProperty("source").GetString());
         Assert.Equal("component", shared.GetProperty("example").GetProperty("source").GetString());
         var body = paths.GetProperty("/examples/action").GetProperty("post").GetProperty("requestBody");
         Assert.Equal("Shared request", body.GetProperty("description").GetString());
@@ -573,7 +739,9 @@ public sealed class DemoApiTests : IAsyncLifetime
         Assert.Single(content.EnumerateObject(), entry => entry.Name.Equals("application/json", StringComparison.OrdinalIgnoreCase));
         var examples = content.GetProperty("Application/Json").GetProperty("examples");
         Assert.True(examples.TryGetProperty("Default", out _));
-        Assert.Equal("component", examples.GetProperty("Existing").GetProperty("value").GetProperty("source").GetString());
+        Assert.Equal("operation", examples.GetProperty("Existing").GetProperty("value").GetProperty("source").GetString());
+        Assert.Equal("operation", examples.GetProperty("Named").GetProperty("value").GetProperty("source").GetString());
+        Assert.Equal("Shared", examples.GetProperty("Named").GetProperty("summary").GetString());
     }
 
     [Fact]

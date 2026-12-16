@@ -117,32 +117,6 @@ namespace OpenApiExampleApp.SourceGenerators
                 #nullable enable
                 public class GeneratedOpenApiDocumentTransformer : global::Microsoft.AspNetCore.OpenApi.IOpenApiDocumentTransformer
                 {
-                    // Multiple registrations may visit the same operation. Keep no document alive.
-                    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<
-                        global::Microsoft.OpenApi.OpenApiOperation, MergeState> s_merged = new();
-
-                    private sealed class MergeState
-                    {
-                        private readonly global::Microsoft.OpenApi.OpenApiMediaType _media;
-                        private readonly global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample> _entries;
-
-                        public MergeState(global::Microsoft.OpenApi.OpenApiMediaType media,
-                            global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> entries)
-                        {
-                            _media = media;
-                            _entries = new(entries, global::System.StringComparer.Ordinal);
-                        }
-
-                        public bool Matches(global::Microsoft.OpenApi.OpenApiMediaType media)
-                        {
-                            if (!object.ReferenceEquals(_media, media) || media.Example is not null ||
-                                media.Examples is not { } current || current.Count != _entries.Count) return false;
-                            foreach (var pair in current)
-                                if (!_entries.TryGetValue(pair.Key, out var value) || !object.ReferenceEquals(value, pair.Value)) return false;
-                            return true;
-                        }
-                    }
-
                     public global::System.Threading.Tasks.Task TransformAsync(
                         global::Microsoft.OpenApi.OpenApiDocument document,
                         global::Microsoft.AspNetCore.OpenApi.OpenApiDocumentTransformerContext context,
@@ -172,7 +146,7 @@ namespace OpenApiExampleApp.SourceGenerators
                                 var verb = pair.Key.Method.ToUpperInvariant();
                                 if (operation.Metadata?.TryGetValue("x-aspnetcore-id", out var id) != true || id is not string actionId ||
                                     !actions.TryGetValue((actionId, verb), out var method) || !SupportsVerb(method, verb) ||
-                                    ResolveBody(operation.RequestBody, document, out var descriptionOverride) is not { } body ||
+                                    ResolveBody(operation.RequestBody, document, out var descriptionOverride) is not global::Microsoft.OpenApi.OpenApiRequestBody body ||
                                     body.Content is not { } content)
                                     continue;
                                 string? jsonKey = null;
@@ -184,31 +158,44 @@ namespace OpenApiExampleApp.SourceGenerators
                                 }
                                 if (jsonKey is null || !processed.Add(operation)) continue;
                                 var mediaType = content[jsonKey];
-                                if (s_merged.TryGetValue(operation, out var previous) && previous.Matches(mediaType)) continue;
                                 var examples = GetMergedExamples(method, mediaType);
                                 if (examples is null) continue;
 
+                                // Keep references as references, but detach mutable inline example values.
+                                foreach (var name in new global::System.Collections.Generic.List<string>(examples.Keys))
+                                {
+                                    if (examples[name] is not global::Microsoft.OpenApi.OpenApiExample inline) continue;
+                                    var copy = (global::Microsoft.OpenApi.OpenApiExample)CloneObject(inline);
+                                    copy.Value = inline.Value?.DeepClone();
+                                    examples[name] = copy;
+                                }
+
                                 // Request body references can resolve to the same component on several operations.
-                                var localContent = CopyMap(content, out _, isContent: true);
-                                var merged = new global::Microsoft.OpenApi.OpenApiMediaType
-                                {
-                                    Schema = mediaType.Schema,
-                                    Encoding = mediaType.Encoding,
-                                    Extensions = mediaType.Extensions,
-                                    Examples = examples
-                                };
+                                var localContent = CopyMap(content, isContent: true);
+                                var merged = (global::Microsoft.OpenApi.OpenApiMediaType)CloneObject(mediaType);
+                                merged.Example = null;
+                                merged.Examples = examples;
                                 localContent[jsonKey] = merged;
-                                operation.RequestBody = new global::Microsoft.OpenApi.OpenApiRequestBody
-                                {
-                                    Description = descriptionOverride ?? body.Description,
-                                    Required = body.Required,
-                                    Extensions = body.Extensions,
-                                    Content = localContent
-                                };
-                                s_merged.AddOrUpdate(operation, new MergeState(merged, examples));
+                                var localBody = (global::Microsoft.OpenApi.OpenApiRequestBody)CloneObject(body);
+                                if (descriptionOverride is not null) localBody.Description = descriptionOverride;
+                                localBody.Content = localContent;
+                                operation.RequestBody = localBody;
                             }
                         }
                         return global::System.Threading.Tasks.Task.CompletedTask;
+                    }
+
+                    // Base copy constructors lose derived serializers and can rewrite schema fragments.
+                    [global::System.Runtime.CompilerServices.UnsafeAccessorAttribute(
+                        global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "MemberwiseClone")]
+                    private static extern object CloneObject(object instance);
+
+                    private static string? ComponentKey(string? id, string prefix)
+                    {
+                        if (id is null || !id.StartsWith("#/", global::System.StringComparison.Ordinal)) return id;
+                        if (!id.StartsWith(prefix, global::System.StringComparison.Ordinal)) return null;
+                        var token = id.Substring(prefix.Length);
+                        return token.Contains('/') ? null : token.Replace("~1", "/").Replace("~0", "~");
                     }
 
                     private static global::Microsoft.OpenApi.IOpenApiPathItem? ResolvePath(
@@ -220,7 +207,7 @@ namespace OpenApiExampleApp.SourceGenerators
                             visited ??= new global::System.Collections.Generic.HashSet<string>(global::System.StringComparer.Ordinal);
                             var link = reference.Reference;
                             if (link.IsExternal || (link.HostDocument is { } host && host != document) ||
-                                link.Id is not string id || !visited.Add(id) ||
+                                ComponentKey(link.Id, "#/components/pathItems/") is not string id || !visited.Add(id) ||
                                 document.Components?.PathItems is not { } paths || !paths.TryGetValue(id, out var target))
                                 return null;
                             item = target;
@@ -240,7 +227,7 @@ namespace OpenApiExampleApp.SourceGenerators
                             visited ??= new global::System.Collections.Generic.HashSet<string>(global::System.StringComparer.Ordinal);
                             var link = reference.Reference;
                             if (link.IsExternal || (link.HostDocument is { } host && host != document) ||
-                                link.Id is not string id || !visited.Add(id) ||
+                                ComponentKey(link.Id, "#/components/requestBodies/") is not string id || !visited.Add(id) ||
                                 document.Components?.RequestBodies is not { } bodies || !bodies.TryGetValue(id, out body))
                                 return null;
                             descriptionOverride ??= link.Description;
@@ -254,19 +241,36 @@ namespace OpenApiExampleApp.SourceGenerators
                         // MVC endpoint metadata also contains controller attributes. Only actions register providers.
                         global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>? examples = null;
                         var changed = false;
-                        var hiddenComparer = false;
-                        global::System.Collections.Generic.Dictionary<string, string>? renamed = null;
                         void Merge(string name, global::Microsoft.OpenApi.IOpenApiExample value, bool overwrite)
                         {
-                            examples ??= CopyMap(mediaType.Examples, out hiddenComparer);
-                            if (hiddenComparer && mediaType.Examples is { } original && original.TryGetValue(name, out var prior))
+                            examples ??= CopyMap(mediaType.Examples);
+                            if (examples is WrappedMap<global::Microsoft.OpenApi.IOpenApiExample> wrapped && mediaType.Examples is { } original)
                             {
-                                if (!overwrite) return;
-                                var stored = FindStoredKey(original, name, prior);
-                                if (stored is null) return;
-                                renamed ??= new global::System.Collections.Generic.Dictionary<string, string>();
-                                examples.Remove(renamed.TryGetValue(stored, out var previous) ? previous : stored);
-                                renamed[stored] = name;
+                                if (!wrapped.Matches.TryGetValue(name, out var matches) && original.TryGetValue(name, out var prior))
+                                    wrapped.Matches[name] = matches = FindStoredKeys(original, name, prior);
+                                // An intervening transformer can introduce an exact key after an ambiguous match.
+                                if (wrapped.ContainsKey(name))
+                                {
+                                    if (!overwrite) return;
+                                    wrapped[name] = value;
+                                    changed = true;
+                                    return;
+                                }
+                                if (matches is { Length: > 1 })
+                                {
+                                    // An intervening transformer may have removed every ambiguous candidate.
+                                    foreach (var candidate in matches)
+                                        if (wrapped.ContainsKey(candidate)) return;
+                                }
+                                if (matches is { Length: 1 })
+                                {
+                                    var stored = matches[0];
+                                    var current = wrapped.Renamed.TryGetValue(stored, out var previous) && wrapped.ContainsKey(previous)
+                                        ? previous : stored;
+                                    if (!overwrite && examples.ContainsKey(current)) return;
+                                    examples.Remove(current);
+                                    wrapped.Renamed[stored] = name;
+                                }
                             }
                             // Reinsert to use the provider's spelling even for case-insensitive maps.
                             if (overwrite) examples.Remove(name);
@@ -297,7 +301,7 @@ namespace OpenApiExampleApp.SourceGenerators
 
                         // Reserve a unique key only after every provider has claimed its names.
                         if (examples is null || mediaType.Example is not { } existing) return changed ? examples : null;
-                        var key = FindAvailableKey(examples, hiddenComparer ? mediaType.Examples : null);
+                        var key = FindAvailableKey(examples, examples is WrappedMap<global::Microsoft.OpenApi.IOpenApiExample> ? mediaType.Examples : null);
                         if (key is null)
                         {
                             // A prefix comparer can consider every suffix equal. JSON keys are ordinal.
@@ -309,20 +313,18 @@ namespace OpenApiExampleApp.SourceGenerators
                         return examples;
                     }
 
-                    private static string? FindStoredKey(global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> original,
+                    private static string[] FindStoredKeys(global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> original,
                         string name, global::Microsoft.OpenApi.IOpenApiExample? prior)
                     {
                         // An opaque comparer may match several spellings. Never guess between keys sharing a value.
-                        string? candidate = null;
-                        var matches = 0;
+                        var matches = new global::System.Collections.Generic.List<string>();
                         foreach (var entry in original)
                         {
-                            if (entry.Key == name) return name;
+                            if (entry.Key == name) return new[] { name };
                             if (!object.ReferenceEquals(entry.Value, prior)) continue;
-                            matches++;
-                            candidate = entry.Key;
+                            matches.Add(entry.Key);
                         }
-                        return matches == 1 ? candidate : null;
+                        return matches.ToArray();
                     }
 
                     private static string? FindAvailableKey(global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> examples,
@@ -337,12 +339,28 @@ namespace OpenApiExampleApp.SourceGenerators
                         return null;
                     }
 
+                    // Retain the lookup semantics of an opaque wrapper across registrations. Each pass
+                    // merges into the current entries, including any edits by intervening transformers.
+                    private sealed class WrappedMap<T> : global::System.Collections.Generic.Dictionary<string, T>
+                    {
+                        public global::System.Collections.Generic.Dictionary<string, string[]> Matches { get; }
+                        public global::System.Collections.Generic.Dictionary<string, string> Renamed { get; }
+
+                        public WrappedMap(global::System.Collections.Generic.IDictionary<string, T> source)
+                            : base(source, global::System.StringComparer.Ordinal)
+                        {
+                            var previous = source as WrappedMap<T>;
+                            Matches = previous is null ? new() : new(previous.Matches);
+                            Renamed = previous is null ? new() : new(previous.Renamed);
+                        }
+                    }
+
                     // Earlier transformers may share a dictionary across operations or supply a read-only view.
                     private static global::System.Collections.Generic.IDictionary<string, T> CopyMap<T>(
-                        global::System.Collections.Generic.IDictionary<string, T>? source, out bool hiddenComparer, bool isContent = false)
+                        global::System.Collections.Generic.IDictionary<string, T>? source, bool isContent = false)
                     {
-                        hiddenComparer = false;
                         if (source is null) return new global::System.Collections.Generic.Dictionary<string, T>();
+                        if (source is WrappedMap<T> wrapped && wrapped.Count != 0) return new WrappedMap<T>(wrapped);
                         var order = source switch
                         {
                             global::System.Collections.Generic.SortedDictionary<string, T> sorted => sorted.Comparer,
@@ -363,8 +381,7 @@ namespace OpenApiExampleApp.SourceGenerators
                         if (equality is not null)
                             return new global::System.Collections.Generic.Dictionary<string, T>(source, equality);
 
-                        hiddenComparer = true;
-                        if (!isContent) return new global::System.Collections.Generic.Dictionary<string, T>(source, global::System.StringComparer.Ordinal);
+                        if (!isContent) return new WrappedMap<T>(source);
                         // Read-only content wrappers hide their comparer. Check an alternate spelling against
                         // the original map, but never combine keys that the original stored separately.
                         var copy = new global::System.Collections.Generic.Dictionary<string, T>(source.Count, global::System.StringComparer.OrdinalIgnoreCase);
