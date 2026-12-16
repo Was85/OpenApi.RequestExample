@@ -28,6 +28,9 @@ public sealed class GeneratedControllerTests
             {
                 public static IOpenApiExample Shared => new OpenApiExample { Summary = "Shared" };
                 public static IOpenApiExample Exclusive => new OpenApiExample { Summary = "Exclusive" };
+                private static IOpenApiExample _example = new OpenApiExample { Summary = "By reference" };
+                public static ref readonly IOpenApiExample ReadOnly => ref _example;
+                public static ref IOpenApiExample Writable => ref _example;
                 public static UnsupportedValue Unsupported => throw new System.InvalidOperationException();
             }
             public ref struct UnsupportedValue { }
@@ -36,6 +39,8 @@ public sealed class GeneratedControllerTests
             [ApiController] public class LocalController : ControllerBase
             {
                 [HttpPost("/local"), RequestExample(typeof(Providers), "Shared")]
+                [RequestExample(typeof(Providers), "ReadOnly", "readonly")]
+                [RequestExample(typeof(Providers), "Writable", "writable")]
                 public IActionResult Save([FromBody] string value) => Ok();
             }
             """;
@@ -70,6 +75,8 @@ public sealed class GeneratedControllerTests
         Assert.True(media.TryGetProperty("examples", out var examples), document.ToString());
         Assert.Equal("Shared", examples.GetProperty("first").GetProperty("summary").GetString());
         Assert.Equal("Exclusive", examples.GetProperty("second").GetProperty("summary").GetString());
+        Assert.Equal("By reference", examples.GetProperty("readonly").GetProperty("summary").GetString());
+        Assert.Equal("By reference", examples.GetProperty("writable").GetProperty("summary").GetString());
         Assert.False(examples.TryGetProperty("unsupported", out _));
     }
 
@@ -86,6 +93,8 @@ public sealed class GeneratedControllerTests
                         [HttpPost("/generated")]
                         [RequestExample(typeof(Providers), "Shared", "first")]
                         [RequestExample(typeof(Providers), "Exclusive", "second")]
+                        [RequestExample(typeof(Providers), "ReadOnly", "readonly")]
+                        [RequestExample(typeof(Providers), "Writable", "writable")]
                         [RequestExample(typeof(Providers), "Unsupported", "unsupported")]
                         public IActionResult Post([FromBody] string value) => Ok();
                     }

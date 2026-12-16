@@ -195,6 +195,8 @@ namespace OpenApiExampleApp.SourceGenerators
                         return false;
                     }
 
+                    private delegate ref readonly T ReferenceGetter<T>();
+
                     private static object? GetExamples(global::OpenApiExampleApp.Attributes.RequestExampleAttribute attribute)
                     {
                 {{resolver}}
@@ -210,12 +212,15 @@ namespace OpenApiExampleApp.SourceGenerators
                         if (getter is null || getter.IsAbstract || getter.GetParameters().Length != 0) return null;
                         if (!getter.IsPublic && !((getter.IsAssembly || getter.IsFamilyOrAssembly) &&
                             type.Assembly == global::System.Reflection.Assembly.GetExecutingAssembly())) return null;
-                        var result = getter.ReturnType;
-                        if (result.IsByRefLike || result.IsByRef || result.IsPointer || result.IsFunctionPointer) return null;
+                        var byReference = getter.ReturnType.IsByRef;
+                        var result = byReference ? getter.ReturnType.GetElementType() : getter.ReturnType;
+                        if (result is null || result.IsByRefLike || result.IsPointer || result.IsFunctionPointer) return null;
                         if (result.IsSealed && !typeof(global::Microsoft.OpenApi.IOpenApiExample).IsAssignableFrom(result) &&
                             !typeof(global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>).IsAssignableFrom(result))
                             return null;
                         // MethodInfo.Invoke rejects even static methods declared on a ref struct.
+                        // DynamicInvoke copies the referenced value before returning it as an object.
+                        if (byReference) return getter.CreateDelegate(typeof(ReferenceGetter<>).MakeGenericType(result)).DynamicInvoke();
                         if (!result.IsValueType) return getter.CreateDelegate<global::System.Func<object?>>()();
                         return getter.CreateDelegate(typeof(global::System.Func<>).MakeGenericType(result)).DynamicInvoke();
                     }
