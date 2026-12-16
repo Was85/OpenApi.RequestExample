@@ -147,14 +147,14 @@ namespace OpenApiExampleApp.SourceGenerators
                                 foreach (var pair in named)
                                 {
                                     if (pair.Value is null) continue;
-                                    examples ??= CopyExamples(mediaType);
+                                    examples ??= CopyExamples(mediaType.Examples);
                                     if (attribute.OverwriteExisting || !examples.ContainsKey(pair.Key))
                                         examples[pair.Key] = pair.Value;
                                 }
                             }
                             else if (provider is global::Microsoft.OpenApi.IOpenApiExample single)
                             {
-                                examples ??= CopyExamples(mediaType);
+                                examples ??= CopyExamples(mediaType.Examples);
                                 if (attribute.OverwriteExisting || !examples.ContainsKey(attribute.Name))
                                     examples[attribute.Name] = single;
                             }
@@ -174,13 +174,28 @@ namespace OpenApiExampleApp.SourceGenerators
                     }
 
                     // Earlier transformers may share a dictionary across operations or supply a read-only view.
-                    private static global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> CopyExamples(
-                        global::Microsoft.OpenApi.OpenApiMediaType mediaType)
+                    private static global::System.Collections.Generic.IDictionary<string, T> CopyExamples<T>(
+                        global::System.Collections.Generic.IDictionary<string, T>? source)
                     {
-                        if (mediaType.Examples is not { } source)
-                            return new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>();
-                        var dictionary = source as global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>;
-                        return new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>(source, dictionary?.Comparer);
+                        if (source is null) return new global::System.Collections.Generic.Dictionary<string, T>();
+                        var order = source switch
+                        {
+                            global::System.Collections.Generic.SortedDictionary<string, T> sorted => sorted.Comparer,
+                            global::System.Collections.Generic.SortedList<string, T> list => list.Comparer,
+                            global::System.Collections.Immutable.ImmutableSortedDictionary<string, T> immutable => immutable.KeyComparer,
+                            _ => null
+                        };
+                        if (order is not null) return new global::System.Collections.Generic.SortedDictionary<string, T>(source, order);
+                        var equality = source switch
+                        {
+                            global::System.Collections.Generic.Dictionary<string, T> dictionary => dictionary.Comparer,
+                            global::System.Collections.Generic.OrderedDictionary<string, T> ordered => ordered.Comparer,
+                            global::System.Collections.Concurrent.ConcurrentDictionary<string, T> concurrent => concurrent.Comparer,
+                            global::System.Collections.Immutable.ImmutableDictionary<string, T> immutable => immutable.KeyComparer,
+                            global::System.Collections.Frozen.FrozenDictionary<string, T> frozen => frozen.Comparer,
+                            _ => null
+                        };
+                        return new global::System.Collections.Generic.Dictionary<string, T>(source, equality);
                     }
 
                     private static bool SupportsVerb(global::System.Reflection.MethodInfo method, string verb)

@@ -103,6 +103,39 @@ public sealed class DemoApiTests : IAsyncLifetime
                 options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
             });
         }
+        foreach (var kind in new[] { "sorted", "concurrent", "list", "immutable", "frozen", "immutable-sorted", "dictionary", "ordered" })
+        {
+            builder.Services.AddOpenApi(kind, options =>
+            {
+                options.AddDocumentTransformer((document, _, _) =>
+                {
+                    var comparer = StringComparer.OrdinalIgnoreCase;
+                    var seed = new Dictionary<string, IOpenApiExample>(comparer)
+                    {
+                        ["default"] = new OpenApiExample { Value = new JsonObject { ["Summary"] = "Original" } }
+                    };
+                    IDictionary<string, IOpenApiExample> examples = kind switch
+                    {
+                        "sorted" => new SortedDictionary<string, IOpenApiExample>(seed, comparer),
+                        "ordered" => new OrderedDictionary<string, IOpenApiExample>(seed, comparer),
+                        "list" => new SortedList<string, IOpenApiExample>(seed, comparer),
+                        "concurrent" => new System.Collections.Concurrent.ConcurrentDictionary<string, IOpenApiExample>(seed, comparer),
+                        "immutable" => System.Collections.Immutable.ImmutableDictionary.CreateRange(comparer, seed),
+                        "immutable-sorted" => System.Collections.Immutable.ImmutableSortedDictionary.CreateRange(comparer, seed),
+                        "frozen" => System.Collections.Frozen.FrozenDictionary.ToFrozenDictionary(seed, comparer),
+                        _ => seed
+                    };
+                    foreach (var path in new[] { "/examples/null-keep", "/examples/null-overwrite" })
+                    {
+                        var media = document.Paths[path].Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"];
+                        Assert.NotNull(media);
+                        media.Examples = examples;
+                    }
+                    return Task.CompletedTask;
+                });
+                options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+            });
+        }
         _app = builder.Build();
         _app.MapControllers();
         _app.MapOpenApi();
@@ -118,6 +151,28 @@ public sealed class DemoApiTests : IAsyncLifetime
     {
         _client.Dispose();
         await _app.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData("sorted")]
+    [InlineData("concurrent")]
+    [InlineData("list")]
+    [InlineData("immutable")]
+    [InlineData("immutable-sorted")]
+    [InlineData("frozen")]
+    [InlineData("dictionary")]
+    [InlineData("ordered")]
+    public async Task OpenApi_CaseInsensitiveKeys_RespectsOverwrite(string kind)
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>($"/openapi/{kind}.json");
+        foreach (var (path, expected) in new[] { ("/examples/null-keep", "Original"), ("/examples/null-overwrite", "Cloudy") })
+        {
+            var examples = document.GetProperty("paths").GetProperty(path).GetProperty("post")
+                .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
+            var entry = Assert.Single(examples.EnumerateObject());
+            Assert.Equal("default", entry.Name, ignoreCase: true);
+            Assert.Equal(expected, entry.Value.GetProperty("value").GetProperty("Summary").GetString());
+        }
     }
 
     [Theory]

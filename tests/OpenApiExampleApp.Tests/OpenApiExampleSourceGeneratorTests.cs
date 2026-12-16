@@ -336,7 +336,7 @@ namespace TestNamespace
         // Assert
         Assert.Empty(runResult.Diagnostics);
         var transformer = Assert.Single(runResult.GeneratedTrees).ToString();
-        Assert.Contains("examples ??= CopyExamples(mediaType)", transformer);
+        Assert.Contains("examples ??= CopyExamples(mediaType.Examples)", transformer);
         Assert.Contains("mediaType.Examples = examples;", transformer);
         AssertCompiles(compilation, runResult);
     }
@@ -664,6 +664,8 @@ namespace TestNamespace
             MetadataReference.CreateFromFile(typeof(HttpMethod).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(System.Text.Json.Nodes.JsonNode).Assembly.Location),
             MetadataReference.CreateFromFile(System.Reflection.Assembly.Load("System.Collections").Location),
+            MetadataReference.CreateFromFile(typeof(System.Collections.Immutable.ImmutableDictionary<,>).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(System.Collections.Concurrent.ConcurrentDictionary<,>).Assembly.Location),
         };
 
         return CSharpCompilation.Create(
