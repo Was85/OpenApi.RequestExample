@@ -168,7 +168,8 @@ public sealed class DemoApiTests : IAsyncLifetime
             });
             options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
         });
-        builder.Services.AddOpenApi("aliases", options =>
+        foreach (var registration in new[] { "aliases", "repeated" })
+        builder.Services.AddOpenApi(registration, options =>
         {
             options.AddDocumentTransformer((document, _, _) =>
             {
@@ -187,6 +188,8 @@ public sealed class DemoApiTests : IAsyncLifetime
                 return Task.CompletedTask;
             });
             options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+            if (registration == "repeated")
+                options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
         });
         builder.Services.AddOpenApi("turkish", options =>
         {
@@ -436,10 +439,12 @@ public sealed class DemoApiTests : IAsyncLifetime
         Assert.True(examples.TryGetProperty("Default", out _));
     }
 
-    [Fact]
-    public async Task OpenApi_Aliases_MergeTheSharedOperationOnce()
+    [Theory]
+    [InlineData("aliases")]
+    [InlineData("repeated")]
+    public async Task OpenApi_Aliases_MergeTheSharedOperationOnce(string registration)
     {
-        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/aliases.json");
+        var document = await _client.GetFromJsonAsync<JsonElement>($"/openapi/{registration}.json");
         var examples = document.GetProperty("components").GetProperty("pathItems").GetProperty("Shared").GetProperty("post")
             .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
         Assert.Equal(2, examples.EnumerateObject().Count());

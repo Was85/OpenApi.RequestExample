@@ -84,6 +84,14 @@ namespace OpenApiExampleApp.SourceGenerators
                         continue;
                     }
 
+                    // Private nested and file-local providers can be named inside the controller only.
+                    // The runtime attribute still carries their actual Type.
+                    var compilation = target.SemanticModel.Compilation;
+                    if (member.GetMethod is not { } getter ||
+                        !compilation.IsSymbolAccessibleWithin(provider, compilation.Assembly) ||
+                        !compilation.IsSymbolAccessibleWithin(getter, compilation.Assembly) ||
+                        IsFileLocal(provider)) continue;
+
                     var type = provider.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                     if (!providers.Add(type + "." + property)) continue;
                     var literal = SymbolDisplay.FormatLiteral(property, quote: true);
@@ -96,6 +104,10 @@ namespace OpenApiExampleApp.SourceGenerators
                 #nullable enable
                 public class GeneratedOpenApiDocumentTransformer : global::Microsoft.AspNetCore.OpenApi.IOpenApiDocumentTransformer
                 {
+                    // Multiple registrations may visit the same operation. Keep no document alive.
+                    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<
+                        global::Microsoft.OpenApi.OpenApiOperation, global::Microsoft.OpenApi.OpenApiMediaType> s_merged = new();
+
                     public global::System.Threading.Tasks.Task TransformAsync(
                         global::Microsoft.OpenApi.OpenApiDocument document,
                         global::Microsoft.AspNetCore.OpenApi.OpenApiDocumentTransformerContext context,
@@ -114,8 +126,6 @@ namespace OpenApiExampleApp.SourceGenerators
                         }
 
                         // Paths can be normalized or rewritten. Match the document's own operations by MVC identity.
-                        var processed = new global::System.Collections.Generic.HashSet<global::Microsoft.OpenApi.OpenApiOperation>(
-                            global::System.Collections.Generic.ReferenceEqualityComparer.Instance);
                         foreach (var item in document.Paths.Values)
                         {
                             if (ResolvePath(item, document)?.Operations is not { } operations) continue;
@@ -135,20 +145,22 @@ namespace OpenApiExampleApp.SourceGenerators
                                     jsonKey = key;
                                     if (key == "application/json") break;
                                 }
-                                if (jsonKey is null || !processed.Add(operation)) continue;
+                                if (jsonKey is null) continue;
                                 var mediaType = content[jsonKey];
+                                if (s_merged.TryGetValue(operation, out var previous) && object.ReferenceEquals(previous, mediaType)) continue;
                                 var examples = GetMergedExamples(method, mediaType);
                                 if (examples is null) continue;
 
                                 // Request body references can resolve to the same component on several operations.
                                 var localContent = CopyMap(content, out _, isContent: true);
-                                localContent[jsonKey] = new global::Microsoft.OpenApi.OpenApiMediaType
+                                var merged = new global::Microsoft.OpenApi.OpenApiMediaType
                                 {
                                     Schema = mediaType.Schema,
                                     Encoding = mediaType.Encoding,
                                     Extensions = mediaType.Extensions,
                                     Examples = examples
                                 };
+                                localContent[jsonKey] = merged;
                                 operation.RequestBody = new global::Microsoft.OpenApi.OpenApiRequestBody
                                 {
                                     Description = descriptionOverride ?? body.Description,
@@ -156,6 +168,7 @@ namespace OpenApiExampleApp.SourceGenerators
                                     Extensions = body.Extensions,
                                     Content = localContent
                                 };
+                                s_merged.AddOrUpdate(operation, merged);
                             }
                         }
                         return global::System.Threading.Tasks.Task.CompletedTask;
@@ -388,6 +401,13 @@ namespace OpenApiExampleApp.SourceGenerators
                 }
                 """;
             context.AddSource("GeneratedOpenApiDocumentTransformer", SourceText.From(source, Encoding.UTF8));
+        }
+
+        private static bool IsFileLocal(ITypeSymbol type)
+        {
+            if (type is IArrayTypeSymbol array) return IsFileLocal(array.ElementType);
+            return type is INamedTypeSymbol named && (named.IsFileLocal ||
+                named.TypeArguments.Any(IsFileLocal) || (named.ContainingType != null && IsFileLocal(named.ContainingType)));
         }
 
         private static bool CanSupplyExamples(Compilation compilation, ITypeSymbol type)

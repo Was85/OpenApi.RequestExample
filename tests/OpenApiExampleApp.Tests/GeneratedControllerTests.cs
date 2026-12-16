@@ -63,7 +63,12 @@ public sealed class GeneratedControllerTests
         const string local = """
             [ApiController] public class LocalController : ControllerBase
             {
+                private sealed class Nested
+                {
+                    public static IOpenApiExample Example => new OpenApiExample { Summary = "Nested" };
+                }
                 [HttpPost("/local"), RequestExample(typeof(Providers), "Shared")]
+                [RequestExample(typeof(Nested), name: "private")]
                 [RequestExample(typeof(Providers), "ReadOnly", "readonly")]
                 [RequestExample(typeof(Providers), "Writable", "writable")]
                 [RequestExample(typeof(Providers), "Named")]
@@ -96,6 +101,13 @@ public sealed class GeneratedControllerTests
         Assert.Contains(actions, action => action.DisplayName?.Contains("GeneratedController") == true);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        if (includeLocalAction)
+        {
+            var localExamples = document.GetProperty("paths").GetProperty("/local").GetProperty("post")
+                .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
+            Assert.Equal("Shared", localExamples.GetProperty("Default").GetProperty("summary").GetString());
+            Assert.Equal("Nested", localExamples.GetProperty("private").GetProperty("summary").GetString());
+        }
         Assert.True(document.GetProperty("paths").TryGetProperty("/generated", out var path), document.ToString());
         var media = path.GetProperty("post").GetProperty("requestBody").GetProperty("content").GetProperty("application/json");
         Assert.True(media.TryGetProperty("examples", out var examples), document.ToString());
