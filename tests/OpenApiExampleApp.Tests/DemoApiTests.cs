@@ -211,6 +211,56 @@ public sealed class DemoApiTests : IAsyncLifetime
             });
             options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
         });
+        foreach (var name in new[] { "unregistered", "replaced", "collision", "chain" })
+        {
+            builder.Services.AddOpenApi(name, options =>
+            {
+                options.AddDocumentTransformer((document, _, _) =>
+                {
+                    document.Components ??= new OpenApiComponents();
+                    var bodies = document.Components.RequestBodies ??= new Dictionary<string, IOpenApiRequestBody>();
+                    var media = new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.Integer } };
+                    if (name == "collision")
+                        media.Examples = new Dictionary<string, IOpenApiExample> { ["Default"] = new OpenApiExample { Summary = "Original" } };
+                    var current = new OpenApiRequestBody
+                    {
+                        Required = true,
+                        Description = "Current",
+                        Content = new Dictionary<string, OpenApiMediaType> { ["application/json"] = media }
+                    };
+                    bodies["Current"] = name == "replaced" ? new OpenApiRequestBody
+                    {
+                        Content = new Dictionary<string, OpenApiMediaType>
+                        {
+                            ["application/json"] = new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.String } }
+                        }
+                    } : current;
+                    if (name is "replaced" or "collision") document.RegisterComponents();
+                    bodies["Current"] = current;
+                    var operation = document.Paths["/examples/action"].Operations?[HttpMethod.Post];
+                    Assert.NotNull(operation);
+                    var reference = new OpenApiRequestBodyReference("Current", document);
+                    if (name == "chain")
+                    {
+                        reference.Description = "Override";
+                        bodies["Alias"] = reference;
+                        reference = new OpenApiRequestBodyReference("Alias", document);
+                    }
+                    operation.RequestBody = reference;
+                    return Task.CompletedTask;
+                });
+                options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+                if (name == "collision")
+                {
+                    options.AddDocumentTransformer((document, _, _) =>
+                    {
+                        var body = Assert.IsType<OpenApiRequestBody>(document.Components?.RequestBodies?["Current"]);
+                        body.Description = "Later";
+                        return Task.CompletedTask;
+                    });
+                }
+            });
+        }
         builder.Services.AddOpenApi("prefix", options =>
         {
             options.AddDocumentTransformer((document, _, _) =>
@@ -247,6 +297,31 @@ public sealed class DemoApiTests : IAsyncLifetime
     {
         _client.Dispose();
         await _app.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task OpenApi_CollisionWithoutWrite_PreservesSharedReference()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/collision.json");
+        var body = document.GetProperty("paths").GetProperty("/examples/action").GetProperty("post").GetProperty("requestBody");
+        Assert.Equal("#/components/requestBodies/Current", body.GetProperty("$ref").GetString());
+        var current = document.GetProperty("components").GetProperty("requestBodies").GetProperty("Current");
+        Assert.Equal("Later", current.GetProperty("description").GetString());
+    }
+
+    [Theory]
+    [InlineData("unregistered", "Current")]
+    [InlineData("replaced", "Current")]
+    [InlineData("chain", "Override")]
+    public async Task OpenApi_LocalBody_UsesCurrentComponent(string name, string description)
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>($"/openapi/{name}.json");
+        var body = document.GetProperty("paths").GetProperty("/examples/action").GetProperty("post").GetProperty("requestBody");
+        Assert.True(body.GetProperty("required").GetBoolean());
+        Assert.Equal(description, body.GetProperty("description").GetString());
+        var media = body.GetProperty("content").GetProperty("application/json");
+        Assert.Equal("integer", media.GetProperty("schema").GetProperty("type").GetString());
+        Assert.True(media.GetProperty("examples").TryGetProperty("Default", out _));
     }
 
     [Fact]

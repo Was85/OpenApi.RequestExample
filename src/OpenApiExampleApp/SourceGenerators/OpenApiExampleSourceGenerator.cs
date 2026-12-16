@@ -123,7 +123,7 @@ namespace OpenApiExampleApp.SourceGenerators
                                 var verb = pair.Key.Method.ToUpperInvariant();
                                 if (operation.Metadata?.TryGetValue("x-aspnetcore-id", out var id) != true || id is not string actionId ||
                                     !actions.TryGetValue((actionId, verb), out var method) || !SupportsVerb(method, verb) ||
-                                    operation.RequestBody is not { } body || !IsLocalBody(body, document) ||
+                                    ResolveBody(operation.RequestBody, document, out var descriptionOverride) is not { } body ||
                                     body.Content is not { } content)
                                     continue;
                                 string? jsonKey = null;
@@ -149,7 +149,7 @@ namespace OpenApiExampleApp.SourceGenerators
                                 };
                                 operation.RequestBody = new global::Microsoft.OpenApi.OpenApiRequestBody
                                 {
-                                    Description = body.Description,
+                                    Description = descriptionOverride ?? body.Description,
                                     Required = body.Required,
                                     Extensions = body.Extensions,
                                     Content = localContent
@@ -159,19 +159,24 @@ namespace OpenApiExampleApp.SourceGenerators
                         return global::System.Threading.Tasks.Task.CompletedTask;
                     }
 
-                    private static bool IsLocalBody(global::Microsoft.OpenApi.IOpenApiRequestBody body, global::Microsoft.OpenApi.OpenApiDocument document)
+                    private static global::Microsoft.OpenApi.IOpenApiRequestBody? ResolveBody(
+                        global::Microsoft.OpenApi.IOpenApiRequestBody? body, global::Microsoft.OpenApi.OpenApiDocument document,
+                        out string? descriptionOverride)
                     {
-                        // Inlining an external body changes the base URI for its nested references.
-                        global::System.Collections.Generic.HashSet<object>? visited = null;
+                        // The workspace can still contain an earlier version of a component during transformation.
+                        descriptionOverride = null;
+                        global::System.Collections.Generic.HashSet<string>? visited = null;
                         while (body is global::Microsoft.OpenApi.OpenApiRequestBodyReference reference)
                         {
-                            visited ??= new global::System.Collections.Generic.HashSet<object>(global::System.Collections.Generic.ReferenceEqualityComparer.Instance);
-                            if (!visited.Add(reference) || reference.Reference.IsExternal ||
-                                (reference.Reference.HostDocument is { } host && host != document) ||
-                                reference.Target is not { } target) return false;
-                            body = target;
+                            visited ??= new global::System.Collections.Generic.HashSet<string>(global::System.StringComparer.Ordinal);
+                            var link = reference.Reference;
+                            if (link.IsExternal || (link.HostDocument is { } host && host != document) ||
+                                link.Id is not string id || !visited.Add(id) ||
+                                document.Components?.RequestBodies is not { } bodies || !bodies.TryGetValue(id, out body))
+                                return null;
+                            descriptionOverride ??= link.Description;
                         }
-                        return true;
+                        return body;
                     }
 
                     private static global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>? GetMergedExamples(
@@ -179,6 +184,7 @@ namespace OpenApiExampleApp.SourceGenerators
                     {
                         // MVC endpoint metadata also contains controller attributes. Only actions register providers.
                         global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>? examples = null;
+                        var changed = false;
                         foreach (global::OpenApiExampleApp.Attributes.RequestExampleAttribute attribute in method.GetCustomAttributes(
                             typeof(global::OpenApiExampleApp.Attributes.RequestExampleAttribute), inherit: false))
                         {
@@ -192,19 +198,25 @@ namespace OpenApiExampleApp.SourceGenerators
                                     if (pair.Value is null) continue;
                                     examples ??= CopyMap(mediaType.Examples);
                                     if (attribute.OverwriteExisting || !examples.ContainsKey(pair.Key))
+                                    {
                                         examples[pair.Key] = pair.Value;
+                                        changed = true;
+                                    }
                                 }
                             }
                             else if (provider is global::Microsoft.OpenApi.IOpenApiExample single)
                             {
                                 examples ??= CopyMap(mediaType.Examples);
                                 if (attribute.OverwriteExisting || !examples.ContainsKey(attribute.Name))
+                                {
                                     examples[attribute.Name] = single;
+                                    changed = true;
+                                }
                             }
                         }
 
                         // Reserve a unique key only after every provider has claimed its names.
-                        if (examples is null || mediaType.Example is not { } existing) return examples;
+                        if (examples is null || mediaType.Example is not { } existing) return changed ? examples : null;
                         var key = FindAvailableKey(examples);
                         if (key is null)
                         {
