@@ -136,6 +136,56 @@ public sealed class DemoApiTests : IAsyncLifetime
                 options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
             });
         }
+        builder.Services.AddOpenApi("component", options =>
+        {
+            options.AddDocumentTransformer((document, _, _) =>
+            {
+                var media = new OpenApiMediaType { Example = new JsonObject { ["source"] = "component" } };
+                var body = new OpenApiRequestBody
+                {
+                    Description = "Shared request",
+                    Required = true,
+                    Content = new Dictionary<string, OpenApiMediaType>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["Application/Json"] = media,
+                        ["text/plain"] = new OpenApiMediaType()
+                    }
+                };
+                document.Components ??= new OpenApiComponents();
+                document.Components.RequestBodies ??= new Dictionary<string, IOpenApiRequestBody>();
+                document.Components.RequestBodies.Add("Shared", body);
+                document.RegisterComponents();
+                foreach (var path in new[] { "/examples/action", "/examples/plain" })
+                {
+                    var operation = document.Paths[path].Operations?[HttpMethod.Post];
+                    Assert.NotNull(operation);
+                    operation.RequestBody = new OpenApiRequestBodyReference("Shared", document);
+                }
+                return Task.CompletedTask;
+            });
+            options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+        });
+        builder.Services.AddOpenApi("prefix", options =>
+        {
+            options.AddDocumentTransformer((document, _, _) =>
+            {
+                var media = document.Paths["/examples/action"].Operations?[HttpMethod.Post].RequestBody?.Content?["application/json"];
+                Assert.NotNull(media);
+                var comparisons = 0;
+                var comparer = Comparer<string>.Create((left, right) =>
+                {
+                    Assert.True(++comparisons < 100, "Suffix search did not terminate");
+                    return string.CompareOrdinal(left, 0, right, 0, 8);
+                });
+                media.Examples = new SortedDictionary<string, IOpenApiExample>(comparer)
+                {
+                    ["Existing"] = new OpenApiExample { Summary = "Reserved" }
+                };
+                media.Example = new JsonObject { ["source"] = "original" };
+                return Task.CompletedTask;
+            });
+            options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+        });
         _app = builder.Build();
         _app.MapControllers();
         _app.MapOpenApi();
@@ -151,6 +201,38 @@ public sealed class DemoApiTests : IAsyncLifetime
     {
         _client.Dispose();
         await _app.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task OpenApi_SharedBodyReference_OnlyAnnotatedActionGetsExamples()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/component.json");
+        var paths = document.GetProperty("paths");
+        var plain = paths.GetProperty("/examples/plain").GetProperty("post").GetProperty("requestBody");
+        Assert.Equal("#/components/requestBodies/Shared", plain.GetProperty("$ref").GetString());
+        var shared = document.GetProperty("components").GetProperty("requestBodies").GetProperty("Shared")
+            .GetProperty("content").GetProperty("Application/Json");
+        Assert.False(shared.TryGetProperty("examples", out _));
+        Assert.Equal("component", shared.GetProperty("example").GetProperty("source").GetString());
+        var body = paths.GetProperty("/examples/action").GetProperty("post").GetProperty("requestBody");
+        Assert.Equal("Shared request", body.GetProperty("description").GetString());
+        Assert.True(body.GetProperty("required").GetBoolean());
+        var content = body.GetProperty("content");
+        Assert.True(content.TryGetProperty("text/plain", out _));
+        var examples = content.GetProperty("Application/Json").GetProperty("examples");
+        Assert.True(examples.TryGetProperty("Default", out _));
+        Assert.Equal("component", examples.GetProperty("Existing").GetProperty("value").GetProperty("source").GetString());
+    }
+
+    [Fact]
+    public async Task OpenApi_PrefixComparer_PreservesBothExistingValues()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/prefix.json");
+        var examples = document.GetProperty("paths").GetProperty("/examples/action").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("examples");
+        Assert.Equal("Reserved", examples.GetProperty("Existing").GetProperty("summary").GetString());
+        Assert.Equal("original", examples.GetProperty("Existing2").GetProperty("value").GetProperty("source").GetString());
+        Assert.True(examples.TryGetProperty("Default", out _));
     }
 
     [Theory]

@@ -126,13 +126,30 @@ namespace OpenApiExampleApp.SourceGenerators
                                     operation.RequestBody?.Content is not { } content ||
                                     !content.TryGetValue("application/json", out var mediaType))
                                     continue;
-                                ApplyExamples(method, mediaType);
+                                var examples = GetMergedExamples(method, mediaType);
+                                if (examples is null) continue;
+
+                                // Request body references can resolve to the same component on several operations.
+                                var localContent = CopyMap(content);
+                                localContent["application/json"] = new global::Microsoft.OpenApi.OpenApiMediaType(mediaType)
+                                {
+                                    Examples = examples,
+                                    Example = null
+                                };
+                                operation.RequestBody = new global::Microsoft.OpenApi.OpenApiRequestBody
+                                {
+                                    Description = operation.RequestBody.Description,
+                                    Required = operation.RequestBody.Required,
+                                    Extensions = operation.RequestBody.Extensions,
+                                    Content = localContent
+                                };
                             }
                         }
                         return global::System.Threading.Tasks.Task.CompletedTask;
                     }
 
-                    private static void ApplyExamples(global::System.Reflection.MethodInfo method, global::Microsoft.OpenApi.OpenApiMediaType mediaType)
+                    private static global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>? GetMergedExamples(
+                        global::System.Reflection.MethodInfo method, global::Microsoft.OpenApi.OpenApiMediaType mediaType)
                     {
                         // MVC endpoint metadata also contains controller attributes. Only actions register providers.
                         global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>? examples = null;
@@ -147,34 +164,46 @@ namespace OpenApiExampleApp.SourceGenerators
                                 foreach (var pair in named)
                                 {
                                     if (pair.Value is null) continue;
-                                    examples ??= CopyExamples(mediaType.Examples);
+                                    examples ??= CopyMap(mediaType.Examples);
                                     if (attribute.OverwriteExisting || !examples.ContainsKey(pair.Key))
                                         examples[pair.Key] = pair.Value;
                                 }
                             }
                             else if (provider is global::Microsoft.OpenApi.IOpenApiExample single)
                             {
-                                examples ??= CopyExamples(mediaType.Examples);
+                                examples ??= CopyMap(mediaType.Examples);
                                 if (attribute.OverwriteExisting || !examples.ContainsKey(attribute.Name))
                                     examples[attribute.Name] = single;
                             }
                         }
 
                         // Reserve a unique key only after every provider has claimed its names.
-                        if (examples is null) return;
-                        mediaType.Examples = examples;
-                        if (mediaType.Example is { } existing)
+                        if (examples is null || mediaType.Example is not { } existing) return examples;
+                        var key = FindAvailableKey(examples);
+                        if (key is null)
                         {
-                            var key = "Existing";
-                            for (var suffix = 2; examples.ContainsKey(key); suffix++)
-                                key = "Existing" + suffix;
-                            examples.Add(key, new global::Microsoft.OpenApi.OpenApiExample { Value = existing });
-                            mediaType.Example = null;
+                            // A prefix comparer can consider every suffix equal. JSON keys are ordinal.
+                            examples = new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>(
+                                examples, global::System.StringComparer.Ordinal);
+                            key = FindAvailableKey(examples) ?? throw new global::System.InvalidOperationException("No available example key.");
                         }
+                        examples.Add(key, new global::Microsoft.OpenApi.OpenApiExample { Value = existing });
+                        return examples;
+                    }
+
+                    private static string? FindAvailableKey(global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> examples)
+                    {
+                        // N + 1 distinct names guarantee a free key under ordinal comparison.
+                        for (long index = 0; index <= examples.Count; index++)
+                        {
+                            var key = index == 0 ? "Existing" : "Existing" + (index + 1);
+                            if (!examples.ContainsKey(key)) return key;
+                        }
+                        return null;
                     }
 
                     // Earlier transformers may share a dictionary across operations or supply a read-only view.
-                    private static global::System.Collections.Generic.IDictionary<string, T> CopyExamples<T>(
+                    private static global::System.Collections.Generic.IDictionary<string, T> CopyMap<T>(
                         global::System.Collections.Generic.IDictionary<string, T>? source)
                     {
                         if (source is null) return new global::System.Collections.Generic.Dictionary<string, T>();

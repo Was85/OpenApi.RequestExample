@@ -96,6 +96,8 @@ The transformer copies existing examples before merging so operations can safely
 
 After merging all providers for an action, the generator preserves any single JSON `example` set by an earlier transformer as a named entry in `examples`. It uses the first available key from `Existing`, `Existing2`, `Existing3` and so on.
 
+If a custom comparer treats all candidate names as equal, the transformer switches to ordinal key comparison after trying one more name than the number of entries. When an operation references a shared request body, the transformer inlines a copy on the annotated operation to keep examples local to that action.
+
 Passing `null` as the provider type produces compiler error `GEN002`. Supply a type such as `typeof(ForecastExamples)`.
 
 Return an `IOpenApiExample` or an `IDictionary<string, IOpenApiExample>` from the static property. Incompatible types such as `string` produce compiler error `GEN004`. The transformer skips null dictionary entries even when overwriting is enabled. Empty dictionaries, null values and unsupported runtime values leave the media type unchanged.
