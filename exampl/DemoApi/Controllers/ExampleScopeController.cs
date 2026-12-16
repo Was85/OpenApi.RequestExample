@@ -11,6 +11,18 @@ namespace DemoApi.Controllers;
 [RequestExample(typeof(OverwriteExamples))]
 public sealed class ExampleScopeController : ControllerBase
 {
+    [AcceptVerbs("POST", "TRACE", Route = "/verbs")]
+    [RequestExample(typeof(NamedExamples))]
+    public IActionResult Verbs([FromBody] NamedExampleDto input) => Ok(input);
+
+    [HttpPost("derived-shared"), DerivedExample(typeof(NamedExamples))]
+    public IActionResult DerivedShared(NamedExampleDto input) => Ok(input);
+
+    [HttpPost("derived-exclusive"), DerivedExample(typeof(ExampleScopeController))]
+    public IActionResult DerivedExclusive(NamedExampleDto input) => Ok(input);
+
+    public static IOpenApiExample Example => NamedExamples.Example;
+
     [HttpPost("plain")]
     public IActionResult Plain(NamedExampleDto input) => Ok(input);
 
@@ -86,3 +98,5 @@ public sealed class ExampleMergeController : ControllerBase
 }
 
 public sealed class SubmitAttribute(string template) : HttpPostAttribute(template);
+
+public sealed class DerivedExampleAttribute(Type provider) : RequestExampleAttribute(provider);

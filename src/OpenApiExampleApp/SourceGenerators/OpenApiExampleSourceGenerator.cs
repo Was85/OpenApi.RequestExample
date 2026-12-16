@@ -101,11 +101,14 @@ namespace OpenApiExampleApp.SourceGenerators
                         global::Microsoft.AspNetCore.OpenApi.OpenApiDocumentTransformerContext context,
                         global::System.Threading.CancellationToken cancellationToken)
                     {
-                        // API Explorer resolves each MVC selector into its own path and HTTP method.
+                        // API Explorer includes controllers from every application part. This generator
+                        // only discovers attributes on methods declared in its own compilation.
+                        var compilationAssembly = typeof(GeneratedOpenApiDocumentTransformer).Assembly;
                         foreach (var group in context.DescriptionGroups)
                         foreach (var description in group.Items)
                         {
                             if (description.ActionDescriptor is not global::Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor action ||
+                                action.MethodInfo.Module.Assembly != compilationAssembly ||
                                 description.RelativePath is not string path || description.HttpMethod is not string verb ||
                                 verb.ToUpperInvariant() is not ("GET" or "POST" or "PUT" or "PATCH" or "DELETE") ||
                                 !document.Paths.TryGetValue("/" + path, out var item) ||
@@ -126,6 +129,8 @@ namespace OpenApiExampleApp.SourceGenerators
                             foreach (global::OpenApiExampleApp.Attributes.RequestExampleAttribute attribute in action.MethodInfo.GetCustomAttributes(
                                 typeof(global::OpenApiExampleApp.Attributes.RequestExampleAttribute), inherit: false))
                             {
+                                // Reflection returns subclasses too, unlike ForAttributeWithMetadataName.
+                                if (attribute.GetType() != typeof(global::OpenApiExampleApp.Attributes.RequestExampleAttribute)) continue;
                                 var provider = GetExamples(attribute);
                                 if (provider is global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> named)
                                 {

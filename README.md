@@ -79,7 +79,7 @@ Run the application in Development and open `/openapi/v1.json`. Look under the r
 
 ## Attribute options
 
-Apply `[RequestExample]` to the action method. The generator ignores controller-level attributes. You can apply multiple attributes to the same action.
+Apply `[RequestExample]` directly to the action method. You can apply multiple attributes to the same action. Each generated transformer processes methods declared in its own assembly. It ignores controller-level attributes and subclasses of `RequestExampleAttribute`.
 
 | Parameter | Default | Purpose |
 | --- | --- | --- |

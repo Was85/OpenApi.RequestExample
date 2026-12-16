@@ -24,7 +24,7 @@ public sealed class DemoApiTests : IAsyncLifetime
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddControllers().AddApplicationPart(typeof(BasicController).Assembly)
-            .AddApplicationPart(typeof(VerbController).Assembly);
+            .AddApplicationPart(typeof(ExternalController).Assembly);
         builder.Services.AddOpenApi(options =>
         {
             options.AddDocumentTransformer((document, _, _) =>
@@ -130,6 +130,17 @@ public sealed class DemoApiTests : IAsyncLifetime
         var media = await GetPostMediaAsync("/examples/null-replacement");
         var example = media.GetProperty("examples").GetProperty("Default").GetProperty("value");
         Assert.Equal("Cloudy", example.GetProperty("Summary").GetString());
+    }
+
+    [Theory]
+    [InlineData("/external/shared")]
+    [InlineData("/external/exclusive")]
+    [InlineData("/examples/derived-shared")]
+    [InlineData("/examples/derived-exclusive")]
+    public async Task OpenApi_OutsideDiscoveryScope_IgnoresSharedAndExclusiveProviders(string path)
+    {
+        var media = await GetPostMediaAsync(path);
+        Assert.False(media.TryGetProperty("examples", out _));
     }
 
     [Fact]
@@ -251,12 +262,14 @@ public sealed class DemoApiTests : IAsyncLifetime
 }
 
 [ApiController]
-[Route("verbs")]
-public sealed class VerbController : ControllerBase
+[Route("external")]
+public sealed class ExternalController : ControllerBase
 {
-    [HttpPost, RequestExample(typeof(NamedExamples))]
-    public IActionResult Post(NamedExampleDto input) => Ok(input);
+    [HttpPost("shared"), RequestExample(typeof(NamedExamples))]
+    public IActionResult Shared(NamedExampleDto input) => Ok(input);
 
-    [AcceptVerbs("TRACE"), RequestExample(typeof(NamedExamples))]
-    public IActionResult Trace([FromBody] NamedExampleDto input) => Ok(input);
+    [HttpPost("exclusive"), RequestExample(typeof(ExternalController))]
+    public IActionResult Exclusive(NamedExampleDto input) => Ok(input);
+
+    public static IOpenApiExample Example => NamedExamples.Example;
 }
