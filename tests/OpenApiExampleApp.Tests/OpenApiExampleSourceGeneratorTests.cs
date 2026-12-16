@@ -7,6 +7,36 @@ namespace OpenApiExampleApp.Tests;
 public class OpenApiExampleSourceGeneratorTests
 {
     [Fact]
+    public void Generator_MultipleProviders_EmitsDirectAccessForEachProperty()
+    {
+        const string source = """
+            using Microsoft.AspNetCore.Mvc;
+            using Microsoft.OpenApi;
+            using OpenApiExampleApp.Attributes;
+            public static class Samples
+            {
+                public static IOpenApiExample First => new OpenApiExample();
+                public static IOpenApiExample Second => new OpenApiExample();
+            }
+            public class SampleController : ControllerBase
+            {
+                [HttpPost]
+                [RequestExample(typeof(Samples), "First", "one")]
+                [RequestExample(typeof(Samples), "Second", "two")]
+                public IActionResult Post() => Ok();
+            }
+            """;
+
+        var (compilation, driver) = CreateCompilationAndDriver(source);
+        var result = driver.GetRunResult();
+        Assert.Empty(result.Diagnostics);
+        var generated = Assert.Single(result.GeneratedTrees).ToString();
+        Assert.Contains("return global::Samples.@First;", generated);
+        Assert.Contains("return global::Samples.@Second;", generated);
+        AssertCompiles(compilation, result);
+    }
+
+    [Fact]
     public void Generator_ArrayProvider_ReportsMissingProviderProperty()
     {
         const string source = """
@@ -559,6 +589,13 @@ namespace TestNamespace
 
     private static (Compilation compilation, GeneratorDriver driver) CreateCompilationAndDriver(string source)
     {
+        var compilation = CreateCompilation(source);
+        var driver = CSharpGeneratorDriver.Create(new OpenApiExampleSourceGenerator());
+        return (compilation, driver.RunGenerators(compilation));
+    }
+
+    public static CSharpCompilation CreateCompilation(string source)
+    {
         var syntaxTree = CSharpSyntaxTree.ParseText(source);
 
         // Add references to necessary assemblies
@@ -580,16 +617,11 @@ namespace TestNamespace
             MetadataReference.CreateFromFile(System.Reflection.Assembly.Load("System.Collections").Location),
         };
 
-        var compilation = CSharpCompilation.Create(
+        return CSharpCompilation.Create(
             "TestAssembly",
             new[] { syntaxTree },
             references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
-        var generator = new OpenApiExampleSourceGenerator();
-        var driver = CSharpGeneratorDriver.Create(generator);
-        driver = (CSharpGeneratorDriver)driver.RunGenerators(compilation);
-
-        return (compilation, driver);
     }
 }

@@ -88,13 +88,26 @@ public sealed class ExampleMergeController : ControllerBase
 
     [HttpPost("keep")]
     [RequestExample(typeof(NamedExamples))]
-    [RequestExample(typeof(OverwriteExamples), name: "Existing")]
+    [RequestExample(typeof(ExampleMergeController), nameof(KeepExample), name: "Existing")]
     public IActionResult Keep(NamedExampleDto input) => Ok(input);
 
     [HttpPost("overwrite")]
     [RequestExample(typeof(NamedExamples))]
-    [RequestExample(typeof(OverwriteExamples), name: "Existing", overwriteExisting: true)]
+    [RequestExample(typeof(ExampleMergeController), nameof(ReplaceExample), name: "Existing", overwriteExisting: true)]
     public IActionResult Overwrite(NamedExampleDto input) => Ok(input);
+
+    public static IOpenApiExample KeepExample => new OpenApiExample { Summary = "Second keep provider" };
+    public static IOpenApiExample ReplaceExample => new OpenApiExample { Summary = "Second overwrite provider" };
+
+    [ApiExplorerSettings(GroupName = "public")]
+    [HttpPost("orders/{id:int}")]
+    [RequestExample(typeof(NamedExamples), name: "Public")]
+    public IActionResult PublicOrder(int id, NamedExampleDto input) => Ok(input);
+
+    [ApiExplorerSettings(GroupName = "internal")]
+    [HttpPost("orders/{id:guid}")]
+    [RequestExample(typeof(OverwriteExamples), name: "Internal")]
+    public IActionResult InternalOrder(Guid id, NamedExampleDto input) => Ok(input);
 }
 
 public sealed class SubmitAttribute(string template) : HttpPostAttribute(template);

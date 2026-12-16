@@ -63,6 +63,24 @@ public sealed class DemoApiTests : IAsyncLifetime
             });
             options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
         });
+        foreach (var group in new[] { "public", "internal" })
+        {
+            builder.Services.AddOpenApi(group, options =>
+            {
+                options.ShouldInclude = description => description.GroupName == group;
+                if (group == "public")
+                {
+                    options.AddDocumentTransformer((document, _, _) =>
+                    {
+                        var operation = document.Paths["/examples/orders/{id}"].Operations?[HttpMethod.Post];
+                        Assert.NotNull(operation);
+                        operation.Metadata?.Clear();
+                        return Task.CompletedTask;
+                    });
+                }
+                options.AddDocumentTransformer<GeneratedOpenApiDocumentTransformer>();
+            });
+        }
         _app = builder.Build();
         _app.MapControllers();
         _app.MapOpenApi();
@@ -155,16 +173,31 @@ public sealed class DemoApiTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("/examples/keep")]
-    [InlineData("/examples/overwrite")]
-    public async Task OpenApi_MultipleProviders_PreservesOriginalAfterMerging(string path)
+    [InlineData("/examples/keep", "Second keep provider")]
+    [InlineData("/examples/overwrite", "Second overwrite provider")]
+    public async Task OpenApi_MultipleProviders_PreservesOriginalAfterMerging(string path, string summary)
     {
         var media = await GetPostMediaAsync(path);
         Assert.False(media.TryGetProperty("example", out _));
         var examples = media.GetProperty("examples");
-        Assert.Equal("Stormy", examples.GetProperty("Existing").GetProperty("value").GetProperty("Summary").GetString());
+        Assert.Equal(summary, examples.GetProperty("Existing").GetProperty("summary").GetString());
         Assert.Equal("Original", examples.GetProperty("Existing2").GetProperty("value").GetProperty("summary").GetString());
         Assert.Equal("Cloudy", examples.GetProperty("Default").GetProperty("value").GetProperty("Summary").GetString());
+    }
+
+    [Fact]
+    public async Task OpenApi_CollidingDocumentPaths_RequiresActionIdentity()
+    {
+        var internalDocument = await _client.GetFromJsonAsync<JsonElement>("/openapi/internal.json");
+        var publicDocument = await _client.GetFromJsonAsync<JsonElement>("/openapi/public.json");
+
+        static JsonElement Media(JsonElement document) =>
+            document.GetProperty("paths").GetProperty("/examples/orders/{id}").GetProperty("post")
+                .GetProperty("requestBody").GetProperty("content").GetProperty("application/json");
+
+        var named = Assert.Single(Media(internalDocument).GetProperty("examples").EnumerateObject());
+        Assert.Equal("Internal", named.Name);
+        Assert.False(Media(publicDocument).TryGetProperty("examples", out _));
     }
 
     [Fact]

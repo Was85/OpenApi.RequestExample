@@ -119,7 +119,7 @@ namespace OpenApiExampleApp.SourceGenerators
                                 continue;
 
                             // DescriptionGroups can also contain actions from another document at the same path.
-                            if (operation.Metadata?.TryGetValue("x-aspnetcore-id", out var id) == true && !action.Id.Equals(id))
+                            if (operation.Metadata?.TryGetValue("x-aspnetcore-id", out var id) != true || !action.Id.Equals(id))
                                 continue;
 
                             if (!SupportsVerb(action.MethodInfo, verb)) continue;
@@ -190,7 +190,19 @@ namespace OpenApiExampleApp.SourceGenerators
                     private static object? GetExamples(global::OpenApiExampleApp.Attributes.RequestExampleAttribute attribute)
                     {
                 {{resolver}}
-                        return null;
+                        // Other generators can emit actions after our compile-time discovery.
+                        var type = attribute.ExampleProviderType;
+                        var name = attribute.ExampleProviderProperty;
+                        if (type is null || type.ContainsGenericParameters || string.IsNullOrEmpty(name)) return null;
+
+                        const global::System.Reflection.BindingFlags flags =
+                            global::System.Reflection.BindingFlags.Static | global::System.Reflection.BindingFlags.DeclaredOnly |
+                            global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.NonPublic;
+                        var getter = type.GetProperty(name, flags)?.GetMethod;
+                        if (getter is null || getter.IsAbstract || getter.GetParameters().Length != 0) return null;
+                        if (!getter.IsPublic && !((getter.IsAssembly || getter.IsFamilyOrAssembly) &&
+                            type.Assembly == typeof(GeneratedOpenApiDocumentTransformer).Assembly)) return null;
+                        return getter.Invoke(null, null);
                     }
                 }
                 """;

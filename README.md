@@ -81,6 +81,10 @@ Run the application in Development and open `/openapi/v1.json`. Look under the r
 
 Apply `[RequestExample]` directly to the action method. You can apply multiple attributes to the same action. Each generated transformer processes methods declared in its own assembly. It ignores controller-level attributes and subclasses of `RequestExampleAttribute`.
 
+For actions emitted by another source generator, compile-time provider checks may be unavailable. The transformer looks up missing providers at runtime. Use a public static property declared on the provider type.
+
+Keep ASP.NET Core's `x-aspnetcore-id` operation metadata intact until the transformer runs. Operations without a matching action ID are skipped so that examples cannot cross between documents sharing a path and HTTP method.
+
 | Parameter | Default | Purpose |
 | --- | --- | --- |
 | `exampleProviderType` | Required | Type containing the static property that supplies the examples. |
