@@ -14,19 +14,23 @@ namespace OpenApiExampleApp.Tests;
 public sealed class GeneratedControllerTests
 {
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task OpenApi_GeneratedController_ResolvesExamplesIndependentlyOfLocalActions(bool includeLocalAction)
+    [InlineData(true, "ref struct")]
+    [InlineData(false, "ref struct")]
+    [InlineData(true, "class")]
+    [InlineData(false, "class")]
+    public async Task OpenApi_GeneratedController_ResolvesExamplesIndependentlyOfLocalActions(bool includeLocalAction, string kind)
     {
-        const string providers = """
+        var providers = $$"""
             using Microsoft.AspNetCore.Mvc;
             using Microsoft.OpenApi;
             using OpenApiExampleApp.Attributes;
-            public static class Providers
+            public {{kind}} Providers
             {
                 public static IOpenApiExample Shared => new OpenApiExample { Summary = "Shared" };
                 public static IOpenApiExample Exclusive => new OpenApiExample { Summary = "Exclusive" };
+                public static UnsupportedValue Unsupported => throw new System.InvalidOperationException();
             }
+            public ref struct UnsupportedValue { }
             """;
         const string local = """
             [ApiController] public class LocalController : ControllerBase
@@ -66,6 +70,7 @@ public sealed class GeneratedControllerTests
         Assert.True(media.TryGetProperty("examples", out var examples), document.ToString());
         Assert.Equal("Shared", examples.GetProperty("first").GetProperty("summary").GetString());
         Assert.Equal("Exclusive", examples.GetProperty("second").GetProperty("summary").GetString());
+        Assert.False(examples.TryGetProperty("unsupported", out _));
     }
 
     private sealed class ControllerGenerator : IIncrementalGenerator
@@ -81,6 +86,7 @@ public sealed class GeneratedControllerTests
                         [HttpPost("/generated")]
                         [RequestExample(typeof(Providers), "Shared", "first")]
                         [RequestExample(typeof(Providers), "Exclusive", "second")]
+                        [RequestExample(typeof(Providers), "Unsupported", "unsupported")]
                         public IActionResult Post([FromBody] string value) => Ok();
                     }
                     """));

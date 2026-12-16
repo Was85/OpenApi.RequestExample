@@ -104,68 +104,76 @@ namespace OpenApiExampleApp.SourceGenerators
                         // API Explorer includes controllers from every application part. This generator
                         // only discovers attributes on methods declared in its own compilation.
                         var compilationAssembly = global::System.Reflection.Assembly.GetExecutingAssembly();
+                        var actions = new global::System.Collections.Generic.Dictionary<(string Id, string Verb), global::System.Reflection.MethodInfo>();
                         foreach (var group in context.DescriptionGroups)
                         foreach (var description in group.Items)
                         {
-                            if (description.ActionDescriptor is not global::Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor action ||
-                                action.MethodInfo.Module.Assembly != compilationAssembly ||
-                                description.RelativePath is not string path || description.HttpMethod is not string verb ||
-                                verb.ToUpperInvariant() is not ("GET" or "POST" or "PUT" or "PATCH" or "DELETE") ||
-                                !document.Paths.TryGetValue("/" + path, out var item) ||
-                                item.Operations is not { } operations ||
-                                !operations.TryGetValue(new global::System.Net.Http.HttpMethod(verb), out var operation) ||
-                                operation.RequestBody?.Content is not { } content ||
-                                !content.TryGetValue("application/json", out var mediaType))
-                                continue;
+                            if (description.ActionDescriptor is global::Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor action &&
+                                action.MethodInfo.Module.Assembly == compilationAssembly && description.HttpMethod is string verb)
+                                actions[(action.Id, verb.ToUpperInvariant())] = action.MethodInfo;
+                        }
 
-                            // DescriptionGroups can also contain actions from another document at the same path.
-                            if (operation.Metadata?.TryGetValue("x-aspnetcore-id", out var id) != true || !action.Id.Equals(id))
-                                continue;
-
-                            if (!SupportsVerb(action.MethodInfo, verb)) continue;
-
-                            // MVC endpoint metadata also contains controller attributes. Only actions register providers.
-                            global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>? examples = null;
-                            foreach (global::OpenApiExampleApp.Attributes.RequestExampleAttribute attribute in action.MethodInfo.GetCustomAttributes(
-                                typeof(global::OpenApiExampleApp.Attributes.RequestExampleAttribute), inherit: false))
+                        // Paths can be normalized or rewritten. Match the document's own operations by MVC identity.
+                        foreach (var item in document.Paths.Values)
+                        {
+                            if (item.Operations is not { } operations) continue;
+                            foreach (var pair in operations)
                             {
-                                // Reflection returns subclasses too, unlike ForAttributeWithMetadataName.
-                                if (attribute.GetType() != typeof(global::OpenApiExampleApp.Attributes.RequestExampleAttribute)) continue;
-                                var provider = GetExamples(attribute);
-                                if (provider is global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> named)
-                                {
-                                    foreach (var pair in named)
-                                    {
-                                        if (pair.Value is null) continue;
-                                        examples ??= mediaType.Examples ??= new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>();
-                                        if (attribute.OverwriteExisting || !examples.ContainsKey(pair.Key))
-                                            examples[pair.Key] = pair.Value;
-                                    }
-                                }
-                                else if (provider is global::Microsoft.OpenApi.IOpenApiExample single)
-                                {
-                                    examples ??= mediaType.Examples ??= new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>();
-                                    if (attribute.OverwriteExisting || !examples.ContainsKey(attribute.Name))
-                                        examples[attribute.Name] = single;
-                                }
-                            }
-
-                            // Reserve a unique key only after every provider has claimed its names.
-                            if (examples is not null && mediaType.Example is { } existing)
-                            {
-                                var key = "Existing";
-                                for (var suffix = 2; examples.ContainsKey(key); suffix++)
-                                    key = "Existing" + suffix;
-                                examples.Add(key, new global::Microsoft.OpenApi.OpenApiExample { Value = existing });
-                                mediaType.Example = null;
+                                var operation = pair.Value;
+                                var verb = pair.Key.Method.ToUpperInvariant();
+                                if (operation.Metadata?.TryGetValue("x-aspnetcore-id", out var id) != true || id is not string actionId ||
+                                    !actions.TryGetValue((actionId, verb), out var method) || !SupportsVerb(method, verb) ||
+                                    operation.RequestBody?.Content is not { } content ||
+                                    !content.TryGetValue("application/json", out var mediaType))
+                                    continue;
+                                ApplyExamples(method, mediaType);
                             }
                         }
                         return global::System.Threading.Tasks.Task.CompletedTask;
                     }
 
+                    private static void ApplyExamples(global::System.Reflection.MethodInfo method, global::Microsoft.OpenApi.OpenApiMediaType mediaType)
+                    {
+                        // MVC endpoint metadata also contains controller attributes. Only actions register providers.
+                        global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>? examples = null;
+                        foreach (global::OpenApiExampleApp.Attributes.RequestExampleAttribute attribute in method.GetCustomAttributes(
+                            typeof(global::OpenApiExampleApp.Attributes.RequestExampleAttribute), inherit: false))
+                        {
+                            // Reflection returns subclasses too, unlike ForAttributeWithMetadataName.
+                            if (attribute.GetType() != typeof(global::OpenApiExampleApp.Attributes.RequestExampleAttribute)) continue;
+                            var provider = GetExamples(attribute);
+                            if (provider is global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample> named)
+                            {
+                                foreach (var pair in named)
+                                {
+                                    if (pair.Value is null) continue;
+                                    examples ??= mediaType.Examples ??= new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>();
+                                    if (attribute.OverwriteExisting || !examples.ContainsKey(pair.Key))
+                                        examples[pair.Key] = pair.Value;
+                                }
+                            }
+                            else if (provider is global::Microsoft.OpenApi.IOpenApiExample single)
+                            {
+                                examples ??= mediaType.Examples ??= new global::System.Collections.Generic.Dictionary<string, global::Microsoft.OpenApi.IOpenApiExample>();
+                                if (attribute.OverwriteExisting || !examples.ContainsKey(attribute.Name))
+                                    examples[attribute.Name] = single;
+                            }
+                        }
+
+                        // Reserve a unique key only after every provider has claimed its names.
+                        if (examples is not null && mediaType.Example is { } existing)
+                        {
+                            var key = "Existing";
+                            for (var suffix = 2; examples.ContainsKey(key); suffix++)
+                                key = "Existing" + suffix;
+                            examples.Add(key, new global::Microsoft.OpenApi.OpenApiExample { Value = existing });
+                            mediaType.Example = null;
+                        }
+                    }
+
                     private static bool SupportsVerb(global::System.Reflection.MethodInfo method, string verb)
                     {
-                        var attributeType = verb.ToUpperInvariant() switch
+                        var attributeType = verb switch
                         {
                             "GET" => typeof(global::Microsoft.AspNetCore.Mvc.HttpGetAttribute),
                             "POST" => typeof(global::Microsoft.AspNetCore.Mvc.HttpPostAttribute),
@@ -202,7 +210,14 @@ namespace OpenApiExampleApp.SourceGenerators
                         if (getter is null || getter.IsAbstract || getter.GetParameters().Length != 0) return null;
                         if (!getter.IsPublic && !((getter.IsAssembly || getter.IsFamilyOrAssembly) &&
                             type.Assembly == global::System.Reflection.Assembly.GetExecutingAssembly())) return null;
-                        return getter.Invoke(null, null);
+                        var result = getter.ReturnType;
+                        if (result.IsByRefLike || result.IsByRef || result.IsPointer || result.IsFunctionPointer) return null;
+                        if (result.IsSealed && !typeof(global::Microsoft.OpenApi.IOpenApiExample).IsAssignableFrom(result) &&
+                            !typeof(global::System.Collections.Generic.IDictionary<string, global::Microsoft.OpenApi.IOpenApiExample>).IsAssignableFrom(result))
+                            return null;
+                        // MethodInfo.Invoke rejects even static methods declared on a ref struct.
+                        if (!result.IsValueType) return getter.CreateDelegate<global::System.Func<object?>>()();
+                        return getter.CreateDelegate(typeof(global::System.Func<>).MakeGenericType(result)).DynamicInvoke();
                     }
                 }
                 """;

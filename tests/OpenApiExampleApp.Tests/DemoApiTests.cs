@@ -8,6 +8,7 @@ using DemoApi.RequestExamples;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
 using OpenApiExampleApp.Attributes;
@@ -23,6 +24,7 @@ public sealed class DemoApiTests : IAsyncLifetime
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddTransient<IApiDescriptionProvider, LeadingSlashProvider>();
         builder.Services.AddControllers().AddApplicationPart(typeof(BasicController).Assembly)
             .AddApplicationPart(typeof(ExternalController).Assembly);
         builder.Services.AddOpenApi(options =>
@@ -96,6 +98,31 @@ public sealed class DemoApiTests : IAsyncLifetime
     {
         _client.Dispose();
         await _app.DisposeAsync();
+    }
+
+    private sealed class LeadingSlashProvider : IApiDescriptionProvider
+    {
+        public int Order => int.MaxValue;
+
+        public void OnProvidersExecuting(ApiDescriptionProviderContext context)
+        {
+            foreach (var description in context.Results)
+                if (description.RelativePath == "examples/action")
+                    description.RelativePath = "/examples/action";
+        }
+
+        public void OnProvidersExecuted(ApiDescriptionProviderContext context) { }
+    }
+
+    [Fact]
+    public async Task OpenApi_LeadingSlashInApiExplorer_KeepsActionExamples()
+    {
+        var explorer = _app.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>();
+        Assert.Contains(explorer.ApiDescriptionGroups.Items.SelectMany(group => group.Items),
+            description => description.RelativePath == "/examples/action");
+        var media = await GetPostMediaAsync("/examples/action");
+        var example = media.GetProperty("examples").GetProperty("Default").GetProperty("value");
+        Assert.Equal("Cloudy", example.GetProperty("Summary").GetString());
     }
 
     private async Task<JsonElement> GetPostMediaAsync(string path)
