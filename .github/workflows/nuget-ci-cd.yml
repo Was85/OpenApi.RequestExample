@@ -10,6 +10,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 env:
   MAJOR: 1
   MINOR: 0
@@ -35,7 +38,7 @@ jobs:
           $label = "${{ env.LABEL }}"
           $timestamp = (Get-Date -Format "yyyyMMddHHmmss")
       
-          $branch = "${{ github.ref_name }}"
+          $branch = $env:GITHUB_REF_NAME
           $fullVersion = ""
 
           if ($branch -eq "main") {
@@ -61,10 +64,12 @@ jobs:
     needs: calculate_version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v3
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
 
@@ -84,7 +89,7 @@ jobs:
             --logger "trx;LogFileName=test-results.trx"
 
       - name: Upload Test Results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: test-results
@@ -103,7 +108,7 @@ jobs:
 
 
       - name: Upload Test Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nuget-package
           path: nupkgs/*.nupkg
@@ -115,14 +120,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download Artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nuget-package
 
 
   publish:
     name: Publish to NuGet
-    needs: [calculate_version, build]
+    needs: validate
+    permissions:
+      id-token: write
     runs-on: ubuntu-latest
     environment: 
       name: Production
@@ -130,12 +137,20 @@ jobs:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
     steps:
       - name: Download Artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nuget-package
 
+      - name: Sign in to NuGet with GitHub OIDC
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: Waseem_Al
+
       - name: Push to NuGet.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
           dotnet nuget push *.nupkg \
-            --api-key ${{ secrets.NUGET_API_KEY }} \
+            --api-key "$NUGET_API_KEY" \
             --source https://api.nuget.org/v3/index.json
