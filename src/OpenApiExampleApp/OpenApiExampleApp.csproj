@@ -10,7 +10,7 @@
 		<PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
 		<PackageIcon>package-icon.png</PackageIcon>
 		<PackageId>OpenApiRequestExample</PackageId>
-		<VersionPrefix>1.0.7</VersionPrefix>
+		<VersionPrefix>1.0.8</VersionPrefix>
 		
 		<Description>
 			This package provides a source generator for .NET10 applications,
@@ -23,7 +23,7 @@
 		<Copyright>© Copyright $([System.DateTime]::Now.Year) Waseem</Copyright>
 		<RepositoryType>git</RepositoryType>
 		<RepositoryUrl>https://github.com/Was85/OpenApi.RequestExample</RepositoryUrl>
-		<PackageTags>api, swagger, scalar, redoc, openapi, example, nuget, aspnetcore</PackageTags>
+		<PackageTags>api;swagger;scalar;redoc;openapi;example;nuget;aspnetcore;requestexample;request-example;request-examples;openapi-examples;swagger-examples;minimal-api;api-documentation;dotnet</PackageTags>
 
 		<PublishRepositoryUrl>true</PublishRepositoryUrl>
 		<EmbedUntrackedSources>true</EmbedUntrackedSources>
